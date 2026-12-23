@@ -6,26 +6,37 @@
 import React, { useState, useRef } from 'react';
 import { RobotProvider, useRobot } from '../context/RobotContext';
 import { MAP_DIMENSIONS, FLOORS_DATA } from '../data/mapsData';
+import { getLocationLabel, getPharmacyRoomRect } from '../utils/floorHelpers';
+import MapSelectorDropdown from '../components/MapSelectorDropdown';
+import RightPanePanel from '../components/RightPanePanel';
 import '../index.css';
 
 function AdminDashboardContent() {
   const {
-    floorId, changeFloor, position, heading, isStuck, toggleSimulateStuck,
-    waypoints, clearWaypoints, currentWpIndex, currentPath, trail,
-    status, isEStop, toggleEStop, battery, signalStrength, speed,
-    moveWaypointUp, moveWaypointDown, dynamicObstacles, logs
+    floorId, changeFloor, position, heading, isStuck,
+    waypoints, currentWpIndex, currentPath, trail,
+    status, isEStop, toggleEStop, battery, signalStrength,
+    dynamicObstacles, fromPoint, toPoint, setFromPoint, setToPoint,
+    medicineOrders,
   } = useRobot();
 
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
   const [dragging, setDragging] = useState(false);
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
+  const [pickMode, setPickMode] = useState(null); // 'from' | 'to' | null
+  const dragOriginRef = useRef({ x: 0, y: 0 });
   const svgRef = useRef(null);
 
   const floor = FLOORS_DATA[floorId] || FLOORS_DATA.ground;
+  const pharmacyRect = getPharmacyRoomRect(floor);
+  const pendingFloorOrders = medicineOrders.filter(
+    o => o.floorId === floorId && (o.status === 'SENT_TO_PHARMACY' || o.status === 'READY')
+  );
 
   const handleMouseDown = (e) => {
     if (e.button !== 0) return;
+    dragOriginRef.current = { x: e.clientX, y: e.clientY };
     setDragging(true);
     setDragStart({ x: e.clientX - pan.x, y: e.clientY - pan.y });
   };
@@ -37,6 +48,27 @@ function AdminDashboardContent() {
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.12 : 0.88;
     setZoom(z => Math.max(0.5, Math.min(3.5, z * factor)));
+  };
+
+  const handleSvgClick = (e) => {
+    if (!pickMode) return;
+    const moved = Math.hypot(e.clientX - dragOriginRef.current.x, e.clientY - dragOriginRef.current.y);
+    if (moved > 5) return;
+
+    const svg = svgRef.current;
+    if (!svg) return;
+    const rc = svg.getBoundingClientRect();
+    const x = Math.round((e.clientX - rc.left) * (MAP_DIMENSIONS.width / rc.width));
+    const y = Math.round((e.clientY - rc.top) * (MAP_DIMENSIONS.height / rc.height));
+    const name = getLocationLabel(floor, x, y);
+
+    if (pickMode === 'from') {
+      setFromPoint({ x, y, name, floorId });
+      setPickMode('to');
+    } else {
+      setToPoint({ x, y, name, floorId });
+      setPickMode(null);
+    }
   };
 
   const statusColor = isEStop ? '#ef4444' : isStuck ? '#ef4444' : status === 'NAVIGATING' ? '#0099cc' : '#00c885';
@@ -62,7 +94,9 @@ function AdminDashboardContent() {
         justifyContent: 'space-between',
         padding: '0 20px',
         color: '#ffffff',
-        boxShadow: '0 2px 10px rgba(0,43,73,0.15)'
+        boxShadow: '0 2px 10px rgba(0,43,73,0.15)',
+        position: 'relative',
+        zIndex: 50
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
           <div style={{
@@ -89,33 +123,8 @@ function AdminDashboardContent() {
           </div>
         </div>
 
-        {/* Floor Switcher (Ground, 1F, 2F, 3F) */}
-        <div style={{ display: 'flex', gap: '6px', background: '#001e34', padding: '4px', borderRadius: '8px', border: '1px solid #00426b' }}>
-          {[
-            { id: 'ground', label: 'Ground' },
-            { id: 'first', label: '1st Floor' },
-            { id: 'second', label: '2nd Floor' },
-            { id: 'third', label: '3rd Floor (ICU Bed Ward)' },
-            { id: 'bitmap', label: 'BIT Map' }
-          ].map(f => (
-            <button
-              key={f.id}
-              onClick={() => changeFloor(f.id)}
-              style={{
-                padding: '6px 12px',
-                borderRadius: '6px',
-                fontSize: '12px',
-                fontWeight: '700',
-                background: floorId === f.id ? '#00c885' : 'transparent',
-                color: floorId === f.id ? '#002b49' : '#cbd5e1',
-                border: 'none',
-                cursor: 'pointer'
-              }}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
+        {/* Map Selector Dropdown */}
+        <MapSelectorDropdown floorId={floorId} onSelectMap={changeFloor} size="md" />
 
         {/* Status Indicators & E-Stop */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
@@ -168,33 +177,69 @@ function AdminDashboardContent() {
           onMouseLeave={handleMouseUp}
           onWheel={handleWheel}
         >
-          {/* Zoom/Pan overlay */}
+          {/* Zoom/Pan & FROM/TO Picker Overlay */}
           <div style={{
             position: 'absolute',
             top: '12px',
             left: '12px',
             zIndex: 10,
             display: 'flex',
-            gap: '8px',
-            background: 'rgba(0, 43, 73, 0.85)',
-            padding: '6px 12px',
+            alignItems: 'center',
+            gap: '6px',
+            background: 'rgba(0, 43, 73, 0.9)',
+            padding: '6px 10px',
             borderRadius: '8px',
             color: '#ffffff',
             fontSize: '12px'
           }}>
-            <button onClick={() => { setPan({ x: 0, y: 0 }); setZoom(1); }} style={{ background: '#00c885', border: 'none', color: '#002b49', padding: '4px 8px', borderRadius: '4px', fontWeight: '700', cursor: 'pointer' }}>Reset View</button>
+            <button onClick={() => { setPan({ x: 0, y: 0 }); setZoom(1); }} style={{ background: '#00426b', border: 'none', color: '#fff', padding: '4px 8px', borderRadius: '4px', fontWeight: '700', cursor: 'pointer' }}>Reset</button>
             <button onClick={() => setZoom(z => Math.min(3, z + 0.2))} style={{ background: '#00426b', border: 'none', color: '#fff', padding: '4px 8px', borderRadius: '4px', fontWeight: '700', cursor: 'pointer' }}>+</button>
             <button onClick={() => setZoom(z => Math.max(0.5, z - 0.2))} style={{ background: '#00426b', border: 'none', color: '#fff', padding: '4px 8px', borderRadius: '4px', fontWeight: '700', cursor: 'pointer' }}>-</button>
-            <span style={{ display: 'flex', alignItems: 'center', marginLeft: '8px', color: '#94a3b8' }}>Live Bot Localization Active</span>
+            <span style={{ width: '1px', height: '16px', background: '#00426b', margin: '0 2px' }} />
+            <button
+              onClick={() => setPickMode(pickMode === 'from' ? null : 'from')}
+              style={{
+                background: pickMode === 'from' ? '#00c885' : '#001e34',
+                color: pickMode === 'from' ? '#002b49' : '#00c885',
+                border: '1px solid #00c885',
+                padding: '4px 9px',
+                borderRadius: '5px',
+                fontSize: '11px',
+                fontWeight: '800',
+              }}
+            >
+              Set FROM
+            </button>
+            <button
+              onClick={() => setPickMode(pickMode === 'to' ? null : 'to')}
+              style={{
+                background: pickMode === 'to' ? '#38bdf8' : '#001e34',
+                color: pickMode === 'to' ? '#002b49' : '#38bdf8',
+                border: '1px solid #38bdf8',
+                padding: '4px 9px',
+                borderRadius: '5px',
+                fontSize: '11px',
+                fontWeight: '800',
+              }}
+            >
+              Set TO
+            </button>
+            {pickMode && (
+              <span style={{ fontSize: '11px', color: '#fbbf24', fontWeight: '700', marginLeft: '4px' }}>
+                Click map for {pickMode.toUpperCase()}
+              </span>
+            )}
           </div>
 
           <svg
             ref={svgRef}
             viewBox={`0 0 ${MAP_DIMENSIONS.width} ${MAP_DIMENSIONS.height}`}
+            onClick={handleSvgClick}
             style={{
               width: '100%',
               height: '100%',
               display: 'block',
+              cursor: pickMode ? 'crosshair' : (dragging ? 'grabbing' : 'grab'),
               transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
               transformOrigin: 'center center',
               transition: dragging ? 'none' : 'transform 0.05s ease-out'
@@ -319,6 +364,58 @@ function AdminDashboardContent() {
               );
             })}
 
+            {/* Pharmacy Alert Badge when Medicine Order is Pending */}
+            {pharmacyRect && pendingFloorOrders.length > 0 && (
+              <g transform={`translate(${pharmacyRect.x + pharmacyRect.w / 2}, ${pharmacyRect.y + 22})`} style={{ pointerEvents: 'none' }}>
+                <rect x="-48" y="-11" width="96" height="22" rx="11" fill="#f59e0b" stroke="#002b49" strokeWidth="1.5">
+                  <animate attributeName="opacity" values="1;0.65;1" dur="1.4s" repeatCount="indefinite" />
+                </rect>
+                <text textAnchor="middle" dominantBaseline="middle" fill="#002b49" fontSize="10" fontWeight="900">
+                  RX PREP ({pendingFloorOrders.length})
+                </text>
+              </g>
+            )}
+
+            {/* FROM → TO Preview Line (when idle) */}
+            {fromPoint && toPoint && fromPoint.floorId === floorId && toPoint.floorId === floorId && currentPath.length < 2 && (
+              <line
+                x1={fromPoint.x}
+                y1={fromPoint.y}
+                x2={toPoint.x}
+                y2={toPoint.y}
+                stroke="rgba(56, 189, 248, 0.55)"
+                strokeWidth="2.5"
+                strokeDasharray="6 6"
+                style={{ pointerEvents: 'none' }}
+              />
+            )}
+
+            {/* FROM Pin */}
+            {fromPoint && fromPoint.floorId === floorId && (
+              <g transform={`translate(${fromPoint.x}, ${fromPoint.y})`} style={{ pointerEvents: 'none' }}>
+                <circle r="16" fill="none" stroke="#00c885" strokeWidth="1.8" strokeDasharray="3 3" opacity="0.85" />
+                <circle r="6" fill="#00c885" stroke="#002b49" strokeWidth="2" />
+                <rect x="-20" y="-31" width="40" height="14" rx="4" fill="#00c885" />
+                <text y="-24" textAnchor="middle" dominantBaseline="middle" fill="#002b49" fontSize="8.5" fontWeight="900">
+                  FROM
+                </text>
+              </g>
+            )}
+
+            {/* TO Pin */}
+            {toPoint && toPoint.floorId === floorId && (
+              <g transform={`translate(${toPoint.x}, ${toPoint.y})`} style={{ pointerEvents: 'none' }}>
+                <circle r="16" fill="none" stroke="#38bdf8" strokeWidth="2" opacity="0.85">
+                  <animate attributeName="r" values="11;20;11" dur="1.8s" repeatCount="indefinite" opacity="0.7" />
+                </circle>
+                <rect x="-6" y="-6" width="12" height="12" rx="3" fill="#38bdf8" stroke="#002b49" strokeWidth="2" />
+                <rect x="-15" y="-31" width="30" height="14" rx="4" fill="#002b49" stroke="#38bdf8" strokeWidth="1" />
+                <text y="-24" textAnchor="middle" dominantBaseline="middle" fill="#38bdf8" fontSize="8.5" fontWeight="900">
+                  TO
+                </text>
+              </g>
+            )}
+
             {/* SMALLER LIVE BOT MARKER (Radius 9px) */}
             <g transform={`translate(${position.x},${position.y})`}>
               <g transform={`rotate(${heading})`}>
@@ -334,169 +431,8 @@ function AdminDashboardContent() {
           </svg>
         </div>
 
-        {/* OVERVIEW & MONITORING SIDEBAR (RIGHT) */}
-        <div style={{
-          width: '350px',
-          background: '#002b49',
-          color: '#ffffff',
-          display: 'flex',
-          flexDirection: 'column',
-          padding: '16px',
-          gap: '14px',
-          overflowY: 'auto'
-        }}>
-
-          {/* TELEMETRY READOUT CARD */}
-          <div style={{ background: '#001e34', borderRadius: '10px', padding: '14px', border: '1px solid #00426b' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-              <span style={{ fontSize: '11px', fontWeight: '800', color: '#00c885', letterSpacing: '0.1em' }}>LIVE BOT TELEMETRY SYNC</span>
-              <span style={{ fontSize: '10px', background: 'rgba(0,200,133,0.15)', color: '#00c885', padding: '2px 8px', borderRadius: '12px', fontWeight: '700' }}>LIVE SYNC</span>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '12px' }}>
-              <div style={{ background: '#002845', padding: '8px', borderRadius: '6px' }}>
-                <div style={{ color: '#94a3b8', fontSize: '10px' }}>CURRENT FLOOR</div>
-                <div style={{ fontWeight: '700', color: '#ffffff' }}>{floor.name}</div>
-              </div>
-              <div style={{ background: '#002845', padding: '8px', borderRadius: '6px' }}>
-                <div style={{ color: '#94a3b8', fontSize: '10px' }}>SPEED / HEADING</div>
-                <div style={{ fontWeight: '700', color: '#ffffff' }}>{speed.toFixed(2)} m/s ({heading}°)</div>
-              </div>
-              <div style={{ background: '#002845', padding: '8px', borderRadius: '6px' }}>
-                <div style={{ color: '#94a3b8', fontSize: '10px' }}>MAP POSITION</div>
-                <div style={{ fontWeight: '700', color: '#00c885', fontFamily: "'JetBrains Mono', monospace" }}>
-                  X:{Math.round(position.x)} Y:{Math.round(position.y)}
-                </div>
-              </div>
-              <div style={{ background: '#002845', padding: '8px', borderRadius: '6px' }}>
-                <div style={{ color: '#94a3b8', fontSize: '10px' }}>SYSTEM MODE</div>
-                <div style={{ fontWeight: '700', color: isStuck ? '#ef4444' : '#00c885' }}>
-                  {isStuck ? 'STUCK ALERT' : status}
-                </div>
-              </div>
-            </div>
-
-            <div style={{ marginTop: '12px' }}>
-              <button
-                onClick={toggleSimulateStuck}
-                style={{
-                  width: '100%',
-                  padding: '8px',
-                  borderRadius: '6px',
-                  background: isStuck ? '#00c885' : '#ef4444',
-                  color: '#fff',
-                  fontWeight: '700',
-                  fontSize: '11px',
-                  border: 'none',
-                  cursor: 'pointer'
-                }}
-              >
-                {isStuck ? '✔ CLEAR STUCK OBSTACLE' : '⚠ SIMULATE STUCK OBSTACLE'}
-              </button>
-            </div>
-          </div>
-
-          {/* WAYPOINTS QUEUE & REORDERING */}
-          <div style={{ background: '#001e34', borderRadius: '10px', padding: '14px', border: '1px solid #00426b', flex: 1, display: 'flex', flexDirection: 'column' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-              <span style={{ fontSize: '11px', fontWeight: '800', color: '#00c885', letterSpacing: '0.1em' }}>ACTIVE WAYPOINT QUEUE</span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span style={{ fontSize: '11px', color: '#94a3b8' }}>{waypoints.length} Stops</span>
-                {waypoints.length > 0 && (
-                  <button
-                    onClick={clearWaypoints}
-                    style={{
-                      background: 'rgba(239, 68, 68, 0.2)',
-                      border: '1px solid #ef4444',
-                      color: '#ef4444',
-                      padding: '2px 8px',
-                      borderRadius: '4px',
-                      fontSize: '10px',
-                      fontWeight: '700',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    Clear All
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              {waypoints.map((wp, idx) => {
-                const isActive = idx === currentWpIndex;
-                return (
-                  <div
-                    key={wp.id}
-                    style={{
-                      background: isActive ? 'rgba(0, 200, 133, 0.15)' : '#002845',
-                      border: isActive ? '1px solid #00c885' : '1px solid #003a5c',
-                      borderRadius: '6px',
-                      padding: '8px 10px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      fontSize: '12px'
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span style={{
-                        width: '20px',
-                        height: '20px',
-                        borderRadius: '50%',
-                        background: wp.color || (wp.mode === 'Start' ? '#8b5cf6' : '#00c885'),
-                        color: '#fff',
-                        fontSize: '10px',
-                        fontWeight: '800',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center'
-                      }}>
-                        {idx + 1}
-                      </span>
-                      <div>
-                        <div style={{ fontWeight: '700', color: '#ffffff' }}>{wp.name}</div>
-                        <div style={{ fontSize: '10px', color: '#94a3b8' }}>
-                          Mode: <span style={{ color: wp.mode === 'Start' ? '#c084fc' : '#34d399', fontWeight: '700' }}>{wp.mode === 'Start' ? 'Start Button' : `Timer (${wp.waitSec}s)`}</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div style={{ display: 'flex', gap: '4px' }}>
-                      <button
-                        onClick={() => moveWaypointUp(idx)}
-                        disabled={idx === 0}
-                        style={{ background: '#00426b', color: '#fff', border: 'none', borderRadius: '4px', width: '24px', height: '24px', cursor: 'pointer', opacity: idx === 0 ? 0.3 : 1 }}
-                      >
-                        ↑
-                      </button>
-                      <button
-                        onClick={() => moveWaypointDown(idx)}
-                        disabled={idx === waypoints.length - 1}
-                        style={{ background: '#00426b', color: '#fff', border: 'none', borderRadius: '4px', width: '24px', height: '24px', cursor: 'pointer', opacity: idx === waypoints.length - 1 ? 0.3 : 1 }}
-                      >
-                        ↓
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* LOGS */}
-          <div style={{ background: '#001e34', borderRadius: '10px', padding: '12px', border: '1px solid #00426b', height: '130px', display: 'flex', flexDirection: 'column' }}>
-            <div style={{ fontSize: '10px', fontWeight: '800', color: '#00c885', letterSpacing: '0.1em', marginBottom: '6px' }}>SYSTEM LOGS</div>
-            <div style={{ flex: 1, overflowY: 'auto', fontFamily: "'JetBrains Mono', monospace", fontSize: '10px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              {(logs || []).slice(0, 15).map((l, idx) => (
-                <div key={l?.id ? `${l.id}-${idx}` : idx} style={{ color: l?.type === 'danger' ? '#ef4444' : l?.type === 'warning' ? '#f59e0b' : l?.type === 'success' ? '#00c885' : '#cbd5e1' }}>
-                  [{l?.ts || '00:00:00'}] {l?.text || ''}
-                </div>
-              ))}
-            </div>
-          </div>
-
-        </div>
+        {/* CLEAN TABBED RIGHT PANE (Route / Pharmacy / Schedule) */}
+        <RightPanePanel variant="admin" pickMode={pickMode} setPickMode={setPickMode} />
       </div>
     </div>
   );

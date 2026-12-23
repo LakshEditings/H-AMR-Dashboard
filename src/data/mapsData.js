@@ -272,5 +272,23 @@ export const FLOORS_DATA = {
       { id: 'bit-wp-2', name: 'Stop 2 (Bed 11)', x: 916, y: 296, floorId: 'bitmap', mode: 'Timer', waitSec: 3, color: '#f97316' },
       { id: 'bit-wp-3', name: 'Stop 3 (Bed 10)', x: 913, y: 207, floorId: 'bitmap', mode: 'Timer', waitSec: 3, color: '#f97316' },
     ]
+  },
+
+  // ── TEST ARENA MAP ──
+  test: {
+    id: 'test',
+    name: 'Test',
+    shortName: 'TST',
+    description: 'Open Test Zone for pathfinding, localization, and waypoint validation',
+    spawnPoint: { x: 500, y: 250, label: 'Test Home Station' },
+    rooms: [
+      { id: 'test_arena', name: 'Test Area', x: 20, y: 20, w: 960, h: 460, color: '#f8fafc', labelPos: { x: 500, y: 48 }, labelColor: '#64748b', fontSize: 16 },
+    ],
+    obstacles: [],
+    walls: [
+      [20, 20, 980, 20], [980, 20, 980, 480], [980, 480, 20, 480], [20, 480, 20, 20],
+    ],
+    doors: [],
+    presets: [],
   }
 };
