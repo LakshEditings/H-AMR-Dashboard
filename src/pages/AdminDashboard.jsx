@@ -4,11 +4,14 @@
  * Real-Time Sync of Localization, Live Robot Position, 3rd Floor Beds 1-12 & Blue Walkways
  */
 import React, { useState, useRef } from 'react';
+import { Calendar } from 'lucide-react';
 import { RobotProvider, useRobot } from '../context/RobotContext';
-import { MAP_DIMENSIONS, FLOORS_DATA } from '../data/mapsData';
+import { MAP_DIMENSIONS, FLOORS_DATA, BOT_DIMENSIONS_PX } from '../data/mapsData';
 import { getLocationLabel, getPharmacyRoomRect } from '../utils/floorHelpers';
 import MapSelectorDropdown from '../components/MapSelectorDropdown';
+import MapRulerOverlay from '../components/MapRulerOverlay';
 import RightPanePanel from '../components/RightPanePanel';
+import MovementHistoryModal from '../components/MovementHistoryModal';
 import '../index.css';
 
 function AdminDashboardContent() {
@@ -17,7 +20,7 @@ function AdminDashboardContent() {
     waypoints, currentWpIndex, currentPath, trail,
     status, isEStop, toggleEStop, battery, signalStrength,
     dynamicObstacles, fromPoint, toPoint, setFromPoint, setToPoint,
-    medicineOrders,
+    medicineOrders, movementHistory, clearMovementHistory,
   } = useRobot();
 
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -25,6 +28,7 @@ function AdminDashboardContent() {
   const [dragging, setDragging] = useState(false);
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
   const [pickMode, setPickMode] = useState(null); // 'from' | 'to' | null
+  const [showHistory, setShowHistory] = useState(false);
   const dragOriginRef = useRef({ x: 0, y: 0 });
   const svgRef = useRef(null);
 
@@ -57,9 +61,15 @@ function AdminDashboardContent() {
 
     const svg = svgRef.current;
     if (!svg) return;
-    const rc = svg.getBoundingClientRect();
-    const x = Math.round((e.clientX - rc.left) * (MAP_DIMENSIONS.width / rc.width));
-    const y = Math.round((e.clientY - rc.top) * (MAP_DIMENSIONS.height / rc.height));
+    const pt = svg.createSVGPoint();
+    pt.x = e.clientX;
+    pt.y = e.clientY;
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return;
+    const svgPt = pt.matrixTransform(ctm.inverse());
+    const x = Math.round(svgPt.x);
+    const y = Math.round(svgPt.y);
+    if (x < 20 || x > 980 || y < 20 || y > 480) return;
     const name = getLocationLabel(floor, x, y);
 
     if (pickMode === 'from') {
@@ -138,6 +148,27 @@ function AdminDashboardContent() {
           <div style={{ fontSize: '12px', color: '#cbd5e1', fontFamily: "'JetBrains Mono', monospace" }}>
             BATTERY: <strong style={{ color: '#00c885' }}>{battery}%</strong> | SIGNAL: <strong style={{ color: '#00c885' }}>{signalStrength}%</strong>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShowHistory(true)}
+            title="Movement & Battery History Calendar"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '7px 11px',
+              borderRadius: '7px',
+              background: '#001e34',
+              border: '1px solid #00426b',
+              color: '#00c885',
+              fontSize: '12px',
+              fontWeight: '700',
+              cursor: 'pointer',
+            }}
+          >
+            <Calendar size={15} />
+          </button>
 
           <button
             onClick={toggleEStop}
@@ -233,7 +264,7 @@ function AdminDashboardContent() {
 
           <svg
             ref={svgRef}
-            viewBox={`0 0 ${MAP_DIMENSIONS.width} ${MAP_DIMENSIONS.height}`}
+            viewBox="-8 -8 1016 520"
             onClick={handleSvgClick}
             style={{
               width: '100%',
@@ -254,6 +285,9 @@ function AdminDashboardContent() {
 
             {/* White Walkable Corridor */}
             <rect x="20" y="20" width="960" height="460" fill="#ffffff" stroke="#cbd5e1" strokeWidth="2" rx="6" />
+
+            {/* Outer 1-ft Ruler Grid Lines & Scale Calibration */}
+            <MapRulerOverlay />
 
             {/* Render 3rd Floor Blue Walkways if present */}
             {floor.blueWalkways && floor.blueWalkways.map(b => (
@@ -298,17 +332,33 @@ function AdminDashboardContent() {
               </g>
             ))}
 
-            {/* Static Obstacles & Numbered Beds 1 to 12 */}
-            {floor.obstacles.map(o => (
-              <g key={o.id}>
-                <rect x={o.x} y={o.y} width={o.w} height={o.h} fill={o.color || '#ffffff'} stroke={o.border || '#ef4444'} strokeWidth={o.strokeWidth || 2} rx={3} />
-                {o.num && (
-                  <text x={o.x + o.w / 2} y={o.y + o.h / 2} textAnchor="middle" dominantBaseline="middle" fill={o.numColor || '#ef4444'} fontSize={16} fontWeight="900">
-                    {o.num}
-                  </text>
-                )}
-              </g>
-            ))}
+            {/* Static Obstacles & Clickable Numbered Beds (8ft x 4ft) */}
+            {floor.obstacles.map(o => {
+              const isBed = Boolean(o.num || o.name?.toLowerCase().includes('bed'));
+              return (
+                <g
+                  key={o.id}
+                  style={{ cursor: isBed ? 'pointer' : 'default' }}
+                  onClick={isBed ? (e) => {
+                    e.stopPropagation();
+                    const cx = o.x + o.w / 2;
+                    const cy = o.y + o.h / 2;
+                    const tx = Math.max(35, Math.min(965, o.x + (cx < 500 ? o.w + 14 : -14)));
+                    const ty = Math.max(35, Math.min(465, o.y + (cy < 250 ? o.h + 14 : -14)));
+                    setToPoint({ x: Math.round(tx), y: Math.round(ty), name: o.name || `Bed ${o.num}`, floorId });
+                    setPickMode(null);
+                  } : undefined}
+                >
+                  {isBed && <title>{o.name} (8×4 ft) — Click to set as destination</title>}
+                  <rect x={o.x} y={o.y} width={o.w} height={o.h} fill={o.color || '#ffffff'} stroke={o.border || '#ef4444'} strokeWidth={o.strokeWidth || 2} rx={3} />
+                  {o.num && (
+                    <text x={o.x + o.w / 2} y={o.y + o.h / 2} textAnchor="middle" dominantBaseline="middle" fill={o.numColor || '#ef4444'} fontSize={15} fontWeight="900" style={{ pointerEvents: 'none' }}>
+                      {o.num}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
 
             {/* Dynamic Obstacles */}
             {dynamicObstacles.map((d, i) => (
@@ -364,17 +414,23 @@ function AdminDashboardContent() {
               );
             })}
 
-            {/* Pharmacy Alert Badge when Medicine Order is Pending */}
-            {pharmacyRect && pendingFloorOrders.length > 0 && (
-              <g transform={`translate(${pharmacyRect.x + pharmacyRect.w / 2}, ${pharmacyRect.y + 22})`} style={{ pointerEvents: 'none' }}>
-                <rect x="-48" y="-11" width="96" height="22" rx="11" fill="#f59e0b" stroke="#002b49" strokeWidth="1.5">
-                  <animate attributeName="opacity" values="1;0.65;1" dur="1.4s" repeatCount="indefinite" />
-                </rect>
-                <text textAnchor="middle" dominantBaseline="middle" fill="#002b49" fontSize="10" fontWeight="900">
-                  RX PREP ({pendingFloorOrders.length})
-                </text>
-              </g>
-            )}
+            {/* Dynamic Pickup Alert Badges on ANY room/point with pending task */}
+            {pendingFloorOrders.map((ord) => {
+              const px = ord.from?.x ?? (pharmacyRect ? pharmacyRect.x + pharmacyRect.w / 2 : 500);
+              const py = ord.from?.y ?? (pharmacyRect ? pharmacyRect.y + 22 : 250);
+              const badgeColor = ord.taskType === 'report' ? '#38bdf8' : ord.taskType === 'sample' ? '#c084fc' : '#f59e0b';
+              const badgeLabel = ord.taskType === 'report' ? 'REPORT' : ord.taskType === 'sample' ? 'SAMPLE' : 'PICKUP';
+              return (
+                <g key={`badge-${ord.id}`} transform={`translate(${px}, ${py - 46})`} style={{ pointerEvents: 'none' }}>
+                  <rect x="-34" y="-9" width="68" height="18" rx="9" fill={badgeColor} stroke="#002b49" strokeWidth="1.2">
+                    <animate attributeName="opacity" values="1;0.6;1" dur="1.4s" repeatCount="indefinite" />
+                  </rect>
+                  <text textAnchor="middle" dominantBaseline="middle" fill="#002b49" fontSize="8.5" fontWeight="900">
+                    {badgeLabel}
+                  </text>
+                </g>
+              );
+            })}
 
             {/* FROM → TO Preview Line (when idle) */}
             {fromPoint && toPoint && fromPoint.floorId === floorId && toPoint.floorId === floorId && currentPath.length < 2 && (
@@ -416,24 +472,51 @@ function AdminDashboardContent() {
               </g>
             )}
 
-            {/* SMALLER LIVE BOT MARKER (Radius 9px) */}
+            {/* CALIBRATED BOT MARKER: 41 cm x 38 cm (13.5 x 12.5 px @ 10 px/ft) */}
             <g transform={`translate(${position.x},${position.y})`}>
               <g transform={`rotate(${heading})`}>
                 <path d="M0,0 L50,-25 A55 55 0 0 1 50 25 Z" fill="url(#adminLidarScan)" />
-                <line x1="0" y1="0" x2="16" y2="0" stroke="#00c885" strokeWidth="2" />
+                <rect
+                  x={-BOT_DIMENSIONS_PX.length / 2}
+                  y={-BOT_DIMENSIONS_PX.width / 2}
+                  width={BOT_DIMENSIONS_PX.length}
+                  height={BOT_DIMENSIONS_PX.width}
+                  rx="2.5"
+                  fill="#002b49"
+                  stroke={isStuck ? '#ef4444' : statusColor}
+                  strokeWidth="1.8"
+                />
+                {/* Front bumper direction indicator */}
+                <line
+                  x1={BOT_DIMENSIONS_PX.length / 2 - 1}
+                  y1={-BOT_DIMENSIONS_PX.width / 2 + 2}
+                  x2={BOT_DIMENSIONS_PX.length / 2 - 1}
+                  y2={BOT_DIMENSIONS_PX.width / 2 - 2}
+                  stroke="#00c885"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                />
+                {/* Top YDLIDAR X2 puck */}
+                <circle cx="0" cy="0" r="2.8" fill="#00c885" />
               </g>
-              <circle r="9" fill="#002b49" stroke={isStuck ? '#ef4444' : statusColor} strokeWidth="2.5" />
-              <circle r="3" fill="#00c885" />
-              <circle r="14" fill="none" stroke={statusColor} strokeWidth="1.2" opacity="0.7">
-                <animate attributeName="r" values="9;16;9" dur="2s" repeatCount="indefinite" />
+              <circle r="11" fill="none" stroke={statusColor} strokeWidth="1" opacity="0.55">
+                <animate attributeName="r" values="8;15;8" dur="2s" repeatCount="indefinite" />
               </circle>
+              <title>H-AMR • 41×38 cm (1.35×1.25 ft)</title>
             </g>
           </svg>
         </div>
 
-        {/* CLEAN TABBED RIGHT PANE (Route / Pharmacy / Schedule) */}
+        {/* CLEAN TABBED RIGHT PANE (Send / Tasks / Schedule / Visual) */}
         <RightPanePanel variant="admin" pickMode={pickMode} setPickMode={setPickMode} />
       </div>
+
+      <MovementHistoryModal
+        open={showHistory}
+        onClose={() => setShowHistory(false)}
+        history={movementHistory}
+        onClear={clearMovementHistory}
+      />
     </div>
   );
 }

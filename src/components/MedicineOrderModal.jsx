@@ -1,15 +1,34 @@
 import React, { useState, useEffect } from 'react';
-import { Pill, Plus, Trash2, X, Send, Package, AlertTriangle } from 'lucide-react';
+import {
+  Pill,
+  FileText,
+  FlaskConical,
+  Plus,
+  Trash2,
+  X,
+  Send,
+  Package,
+  AlertTriangle,
+} from 'lucide-react';
 import {
   AVAILABLE_RACKS,
-  COMMON_MEDICINES,
-  getBedDestinations,
+  TASK_TYPES,
+  getFloorLocations,
+  getPharmacyPoint,
+  getTaskMeta,
 } from '../utils/floorHelpers';
+
+const TYPE_ICONS = {
+  medicine: Pill,
+  report: FileText,
+  sample: FlaskConical,
+};
 
 export default function MedicineOrderModal({
   open,
   onClose,
   floor,
+  initialTaskType = 'medicine',
   fromPoint,
   toPoint,
   defaultWaitSec = 5,
@@ -17,35 +36,40 @@ export default function MedicineOrderModal({
   activeOrders = [],
   onSubmit,
 }) {
-  const destinations = getBedDestinations(floor);
+  const { rooms, beds } = getFloorLocations(floor);
+  const allLocs = [...rooms, ...beds];
+  const pharm = getPharmacyPoint(floor);
 
-  const [selectedTo, setSelectedTo] = useState(toPoint || destinations[0] || null);
+  const [taskType, setTaskType] = useState(initialTaskType);
+  const [selectedFrom, setSelectedFrom] = useState(fromPoint || pharm);
+  const [selectedTo, setSelectedTo] = useState(toPoint || allLocs[0] || null);
   const [rack, setRack] = useState('Rack 1');
   const [priority, setPriority] = useState('Routine');
-  const [medName, setMedName] = useState('');
-  const [medQty, setMedQty] = useState(1);
-  const [medicines, setMedicines] = useState([]);
+  const [itemName, setItemName] = useState('');
+  const [itemQty, setItemQty] = useState(1);
+  const [items, setItems] = useState([]);
   const [notes, setNotes] = useState('');
   const [waitSec, setWaitSec] = useState(defaultWaitSec);
   const [mode, setMode] = useState(defaultMode);
 
   useEffect(() => {
     if (!open) return;
-    setSelectedTo(toPoint || destinations[0] || null);
+    setTaskType(initialTaskType || 'medicine');
+    setSelectedFrom(fromPoint || (initialTaskType === 'medicine' ? pharm : rooms[0] || allLocs[0] || null));
+    setSelectedTo(toPoint || beds[0] || allLocs[0] || null);
     setWaitSec(defaultWaitSec);
     setMode(defaultMode);
-    setMedName('');
-    setMedQty(1);
+    setItemName('');
+    setItemQty(1);
     setNotes('');
     setPriority('Routine');
-    // Pick first unoccupied rack by default
     const busyRacks = new Set(
       activeOrders.filter(o => o.status !== 'DELIVERED').map(o => o.rack)
     );
     const free = AVAILABLE_RACKS.find(r => !busyRacks.has(r.id));
     setRack(free ? free.id : AVAILABLE_RACKS[0].id);
-    setMedicines([]);
-  }, [open, toPoint, defaultWaitSec, defaultMode]); // eslint-disable-line react-hooks/exhaustive-deps
+    setItems([]);
+  }, [open, initialTaskType]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!open) return;
@@ -58,15 +82,17 @@ export default function MedicineOrderModal({
 
   if (!open) return null;
 
+  const meta = getTaskMeta(taskType);
+  const HeaderIcon = TYPE_ICONS[taskType] || Pill;
   const busyRackSet = new Set(
     activeOrders.filter(o => o.status !== 'DELIVERED').map(o => o.rack)
   );
 
-  const handleAddMedicine = () => {
-    const trimmed = medName.trim();
+  const handleAddItem = () => {
+    const trimmed = itemName.trim();
     if (!trimmed) return;
-    const qty = Math.max(1, Number(medQty) || 1);
-    setMedicines(prev => {
+    const qty = Math.max(1, Number(itemQty) || 1);
+    setItems(prev => {
       const idx = prev.findIndex(m => m.name.toLowerCase() === trimmed.toLowerCase());
       if (idx >= 0) {
         const next = [...prev];
@@ -75,29 +101,29 @@ export default function MedicineOrderModal({
       }
       return [...prev, { name: trimmed, qty }];
     });
-    setMedName('');
-    setMedQty(1);
-  };
-
-  const handleRemoveMedicine = (idx) => {
-    setMedicines(prev => prev.filter((_, i) => i !== idx));
+    setItemName('');
+    setItemQty(1);
   };
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    let finalMeds = medicines;
-    if (medName.trim()) {
-      finalMeds = [...finalMeds, { name: medName.trim(), qty: Math.max(1, Number(medQty) || 1) }];
+    let finalItems = items;
+    if (itemName.trim()) {
+      finalItems = [...finalItems, { name: itemName.trim(), qty: Math.max(1, Number(itemQty) || 1) }];
     }
-    if (!selectedTo || finalMeds.length === 0) return;
+    if (!selectedFrom || !selectedTo) return;
+    if (finalItems.length === 0) {
+      finalItems = [{ name: meta.label, qty: 1 }];
+    }
 
     onSubmit({
+      taskType,
       floorId: floor?.id,
-      from: fromPoint,
+      from: selectedFrom,
       to: selectedTo,
       rack,
       priority,
-      medicines: finalMeds,
+      medicines: finalItems,
       notes: notes.trim(),
       waitSec: Math.max(0, Number(waitSec) || 0),
       mode,
@@ -106,7 +132,27 @@ export default function MedicineOrderModal({
     onClose();
   };
 
-  const canSubmit = Boolean(selectedTo && (medicines.length > 0 || medName.trim().length > 0));
+  const renderOptions = (selected) => (
+    <>
+      {selected && !allLocs.some(d => d.name === selected.name && Math.round(d.x) === Math.round(selected.x)) && (
+        <option value={`${selected.name}|${selected.x}|${selected.y}`}>{selected.name}</option>
+      )}
+      {rooms.length > 0 && (
+        <optgroup label="Rooms & Labs">
+          {rooms.map(r => (
+            <option key={`r-${r.name}-${r.x}`} value={`${r.name}|${r.x}|${r.y}`}>{r.name}</option>
+          ))}
+        </optgroup>
+      )}
+      {beds.length > 0 && (
+        <optgroup label="Patient Beds">
+          {beds.map(b => (
+            <option key={`b-${b.name}-${b.x}`} value={`${b.name}|${b.x}|${b.y}`}>{b.name}</option>
+          ))}
+        </optgroup>
+      )}
+    </>
+  );
 
   return (
     <div
@@ -128,17 +174,17 @@ export default function MedicineOrderModal({
         onClick={e => e.stopPropagation()}
         style={{
           width: '100%',
-          maxWidth: '460px',
+          maxWidth: '470px',
           background: '#002b49',
           color: '#ffffff',
           borderRadius: '14px',
           border: '1px solid #00426b',
-          borderTop: '4px solid #00c885',
+          borderTop: `4px solid ${meta.color}`,
           boxShadow: '0 24px 60px rgba(0, 0, 0, 0.45)',
           padding: '20px',
           display: 'flex',
           flexDirection: 'column',
-          gap: '14px',
+          gap: '13px',
           maxHeight: '92vh',
           overflowY: 'auto',
           fontFamily: "'Outfit', sans-serif",
@@ -151,18 +197,18 @@ export default function MedicineOrderModal({
               width: '36px',
               height: '36px',
               borderRadius: '9px',
-              background: 'rgba(0, 200, 133, 0.16)',
-              border: '1px solid rgba(0, 200, 133, 0.45)',
+              background: meta.bg,
+              border: `1px solid ${meta.border}`,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
             }}>
-              <Pill size={18} color="#00c885" />
+              <HeaderIcon size={18} color={meta.color} />
             </div>
             <div>
-              <h2 style={{ margin: 0, fontSize: '16px', fontWeight: '800' }}>Prescribe &amp; Add Medicines</h2>
+              <h2 style={{ margin: 0, fontSize: '16px', fontWeight: '800' }}>New Delivery Request</h2>
               <span style={{ fontSize: '11px', color: '#94a3b8' }}>
-                Alert sent to Pharmacy immediately while robot heads to pick up
+                Send medicines, reports, or samples between any two rooms
               </span>
             </div>
           </div>
@@ -185,18 +231,51 @@ export default function MedicineOrderModal({
           </button>
         </div>
 
-        {/* Destination & Priority Row */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '10px' }}>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px', color: '#94a3b8', fontWeight: '700' }}>
-            DELIVER TO (BED / ROOM)
+        {/* 1. What are you sending? */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
+          {Object.values(TASK_TYPES).map(t => {
+            const Icon = TYPE_ICONS[t.id];
+            const active = taskType === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setTaskType(t.id);
+                  if (t.id === 'medicine') setSelectedFrom(pharm);
+                }}
+                style={{
+                  padding: '8px 6px',
+                  borderRadius: '8px',
+                  background: active ? t.bg : '#001e34',
+                  color: active ? t.color : '#94a3b8',
+                  border: `1.5px solid ${active ? t.color : '#00426b'}`,
+                  fontSize: '12px',
+                  fontWeight: '800',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '6px',
+                }}
+              >
+                <Icon size={14} /> {t.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 2. FROM -> TO */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '10.5px', color: '#94a3b8', fontWeight: '700' }}>
+            PICKUP (FROM)
             <select
-              value={selectedTo ? `${selectedTo.name}|${selectedTo.x}|${selectedTo.y}` : ''}
+              value={selectedFrom ? `${selectedFrom.name}|${selectedFrom.x}|${selectedFrom.y}` : ''}
               onChange={e => {
                 const [name, x, y] = e.target.value.split('|');
-                setSelectedTo({ name, x: Number(x), y: Number(y) });
+                setSelectedFrom({ name, x: Number(x), y: Number(y) });
               }}
               style={{
-                padding: '8px 10px',
+                padding: '8px 9px',
                 borderRadius: '7px',
                 background: '#001e34',
                 border: '1px solid #00426b',
@@ -205,47 +284,37 @@ export default function MedicineOrderModal({
                 fontWeight: '600',
               }}
             >
-              {selectedTo && !destinations.some(d => d.name === selectedTo.name && d.x === selectedTo.x) && (
-                <option value={`${selectedTo.name}|${selectedTo.x}|${selectedTo.y}`}>
-                  {selectedTo.name} ({Math.round(selectedTo.x)}, {Math.round(selectedTo.y)})
-                </option>
-              )}
-              {destinations.map(d => (
-                <option key={`${d.name}-${d.x}-${d.y}`} value={`${d.name}|${d.x}|${d.y}`}>
-                  {d.name}
-                </option>
-              ))}
+              {renderOptions(selectedFrom)}
             </select>
           </label>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px', color: '#94a3b8', fontWeight: '700' }}>
-            PRIORITY
-            <div style={{ display: 'flex', background: '#001e34', padding: '3px', borderRadius: '7px', border: '1px solid #00426b' }}>
-              {['Routine', 'Urgent'].map(p => (
-                <button
-                  key={p}
-                  type="button"
-                  onClick={() => setPriority(p)}
-                  style={{
-                    padding: '5px 10px',
-                    borderRadius: '5px',
-                    fontSize: '11.5px',
-                    fontWeight: '700',
-                    background: priority === p ? (p === 'Urgent' ? '#ef4444' : '#00c885') : 'transparent',
-                    color: priority === p ? (p === 'Urgent' ? '#fff' : '#002b49') : '#94a3b8',
-                  }}
-                >
-                  {p}
-                </button>
-              ))}
-            </div>
-          </div>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '10.5px', color: '#94a3b8', fontWeight: '700' }}>
+            DROP-OFF (TO)
+            <select
+              value={selectedTo ? `${selectedTo.name}|${selectedTo.x}|${selectedTo.y}` : ''}
+              onChange={e => {
+                const [name, x, y] = e.target.value.split('|');
+                setSelectedTo({ name, x: Number(x), y: Number(y) });
+              }}
+              style={{
+                padding: '8px 9px',
+                borderRadius: '7px',
+                background: '#001e34',
+                border: '1px solid #00426b',
+                color: '#ffffff',
+                fontSize: '12.5px',
+                fontWeight: '600',
+              }}
+            >
+              {renderOptions(selectedTo)}
+            </select>
+          </label>
         </div>
 
-        {/* Rack Selector */}
+        {/* 3. Rack Selector (1 / 2 / 3) */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-          <span style={{ fontSize: '11px', color: '#94a3b8', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '5px' }}>
-            <Package size={12} color="#00c885" /> DESIGNATED ROBOT RACK (1 • 2 • 3)
+          <span style={{ fontSize: '10.5px', color: '#94a3b8', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '5px' }}>
+            <Package size={12} color={meta.color} /> ROBOT RACK (1 • 2 • 3)
           </span>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
             {AVAILABLE_RACKS.map(r => {
@@ -256,23 +325,22 @@ export default function MedicineOrderModal({
                   key={r.id}
                   type="button"
                   onClick={() => setRack(r.id)}
-                  title={`${r.desc}${busy ? ' (Active order assigned)' : ''}`}
                   style={{
-                    padding: '9px 6px',
+                    padding: '8px 6px',
                     borderRadius: '8px',
-                    background: selected ? '#00c885' : '#001e34',
+                    background: selected ? meta.color : '#001e34',
                     color: selected ? '#002b49' : '#e2e8f0',
-                    border: `1.5px solid ${selected ? '#00c885' : (busy ? '#f59e0b' : '#00426b')}`,
-                    fontSize: '12px',
+                    border: `1.5px solid ${selected ? meta.color : (busy ? '#f59e0b' : '#00426b')}`,
+                    fontSize: '11.5px',
                     fontWeight: '800',
                     display: 'flex',
                     flexDirection: 'column',
                     alignItems: 'center',
-                    gap: '2px',
+                    gap: '1px',
                   }}
                 >
                   <span>{r.label}</span>
-                  <span style={{ fontSize: '9.5px', fontWeight: '700', opacity: selected ? 0.9 : 0.85, color: selected ? '#002b49' : (busy ? '#f59e0b' : '#00c885') }}>
+                  <span style={{ fontSize: '9px', fontWeight: '700', color: selected ? '#002b49' : (busy ? '#f59e0b' : '#00c885') }}>
                     {busy ? 'In Use' : 'Free'}
                   </span>
                 </button>
@@ -281,22 +349,24 @@ export default function MedicineOrderModal({
           </div>
         </div>
 
-        {/* Add Medicine Row */}
+        {/* 4. Items List */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-          <span style={{ fontSize: '11px', color: '#94a3b8', fontWeight: '700' }}>MEDICINES LIST</span>
+          <span style={{ fontSize: '10.5px', color: '#94a3b8', fontWeight: '700' }}>
+            {meta.plural.toUpperCase()} LIST
+          </span>
           <div style={{ display: 'flex', gap: '6px' }}>
             <input
               type="text"
-              list="hamr-common-medicines"
-              value={medName}
-              onChange={e => setMedName(e.target.value)}
+              list="hamr-task-items"
+              value={itemName}
+              onChange={e => setItemName(e.target.value)}
               onKeyDown={e => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
-                  handleAddMedicine();
+                  handleAddItem();
                 }
               }}
-              placeholder="Search or type medicine name…"
+              placeholder={meta.placeholder}
               style={{
                 flex: 1,
                 padding: '8px 10px',
@@ -307,24 +377,23 @@ export default function MedicineOrderModal({
                 fontSize: '12.5px',
               }}
             />
-            <datalist id="hamr-common-medicines">
-              {COMMON_MEDICINES.map(m => (
+            <datalist id="hamr-task-items">
+              {meta.defaultSuggestions.map(m => (
                 <option key={m} value={m} />
               ))}
             </datalist>
             <input
               type="number"
               min="1"
-              value={medQty}
-              onChange={e => setMedQty(e.target.value)}
-              title="Quantity"
+              value={itemQty}
+              onChange={e => setItemQty(e.target.value)}
               style={{
-                width: '54px',
-                padding: '8px 6px',
+                width: '50px',
+                padding: '8px 4px',
                 borderRadius: '7px',
                 background: '#001e34',
                 border: '1px solid #00426b',
-                color: '#00c885',
+                color: meta.color,
                 fontSize: '12.5px',
                 fontWeight: '700',
                 textAlign: 'center',
@@ -332,7 +401,7 @@ export default function MedicineOrderModal({
             />
             <button
               type="button"
-              onClick={handleAddMedicine}
+              onClick={handleAddItem}
               style={{
                 padding: '0 12px',
                 borderRadius: '7px',
@@ -349,7 +418,7 @@ export default function MedicineOrderModal({
             </button>
           </div>
 
-          {medicines.length > 0 ? (
+          {items.length > 0 && (
             <div style={{
               background: '#001e34',
               borderRadius: '8px',
@@ -358,17 +427,17 @@ export default function MedicineOrderModal({
               display: 'flex',
               flexDirection: 'column',
               gap: '4px',
-              maxHeight: '110px',
+              maxHeight: '100px',
               overflowY: 'auto',
             }}>
-              {medicines.map((m, i) => (
+              {items.map((m, i) => (
                 <div
                   key={`${m.name}-${i}`}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
-                    padding: '5px 8px',
+                    padding: '4px 8px',
                     borderRadius: '6px',
                     background: '#002845',
                     fontSize: '12px',
@@ -376,10 +445,10 @@ export default function MedicineOrderModal({
                 >
                   <span style={{ fontWeight: '600', color: '#e2e8f0' }}>{m.name}</span>
                   <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ color: '#00c885', fontWeight: '800', fontSize: '11.5px' }}>×{m.qty}</span>
+                    <span style={{ color: meta.color, fontWeight: '800', fontSize: '11.5px' }}>×{m.qty}</span>
                     <button
                       type="button"
-                      onClick={() => handleRemoveMedicine(i)}
+                      onClick={() => setItems(prev => prev.filter((_, idx) => idx !== i))}
                       style={{ background: 'transparent', color: '#ef4444', display: 'flex', padding: '2px' }}
                     >
                       <Trash2 size={13} />
@@ -388,24 +457,43 @@ export default function MedicineOrderModal({
                 </div>
               ))}
             </div>
-          ) : (
-            <div style={{ fontSize: '11px', color: '#64748b', fontStyle: 'italic' }}>
-              No medicines added yet. Type a name and press Enter or click Add.
-            </div>
           )}
         </div>
 
-        {/* Wait Timer & Handover Mode at Patient Bed */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '10px', alignItems: 'end' }}>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px', color: '#94a3b8', fontWeight: '700' }}>
-            NOTES FOR PHARMACY / NURSE
+        {/* 5. Priority, Wait & Note */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr 72px', gap: '8px', alignItems: 'end' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '10.5px', color: '#94a3b8', fontWeight: '700' }}>
+            PRIORITY
+            <div style={{ display: 'flex', background: '#001e34', padding: '3px', borderRadius: '7px', border: '1px solid #00426b' }}>
+              {['Routine', 'Urgent'].map(p => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => setPriority(p)}
+                  style={{
+                    padding: '5px 8px',
+                    borderRadius: '5px',
+                    fontSize: '11px',
+                    fontWeight: '700',
+                    background: priority === p ? (p === 'Urgent' ? '#ef4444' : '#00c885') : 'transparent',
+                    color: priority === p ? (p === 'Urgent' ? '#fff' : '#002b49') : '#94a3b8',
+                  }}
+                >
+                  {p}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '10.5px', color: '#94a3b8', fontWeight: '700' }}>
+            NOTE (OPTIONAL)
             <input
               type="text"
               value={notes}
               onChange={e => setNotes(e.target.value)}
-              placeholder="Optional (e.g. Keep chilled, urgent)"
+              placeholder="e.g. Handle carefully"
               style={{
-                padding: '7px 10px',
+                padding: '7px 9px',
                 borderRadius: '7px',
                 background: '#001e34',
                 border: '1px solid #00426b',
@@ -414,26 +502,26 @@ export default function MedicineOrderModal({
               }}
             />
           </label>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px', color: '#94a3b8', fontWeight: '700' }}>
-            BED WAIT (SEC)
+
+          <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '10.5px', color: '#94a3b8', fontWeight: '700' }}>
+            WAIT (S)
             <input
               type="number"
               min="0"
               value={waitSec}
               onChange={e => setWaitSec(e.target.value)}
               style={{
-                width: '72px',
-                padding: '7px 8px',
+                padding: '7px 6px',
                 borderRadius: '7px',
                 background: '#001e34',
                 border: '1px solid #00426b',
                 color: '#00c885',
-                fontSize: '12.5px',
+                fontSize: '12px',
                 fontWeight: '700',
                 textAlign: 'center',
               }}
             />
-          </div>
+          </label>
         </div>
 
         {priority === 'Urgent' && (
@@ -445,15 +533,15 @@ export default function MedicineOrderModal({
             color: '#fca5a5',
             background: 'rgba(239,68,68,0.12)',
             border: '1px solid rgba(239,68,68,0.35)',
-            padding: '7px 10px',
+            padding: '6px 10px',
             borderRadius: '7px',
           }}>
-            <AlertTriangle size={14} /> Marked <strong>Urgent</strong> — highlighted in red on Pharmacy screen.
+            <AlertTriangle size={13} /> Highlighted as <strong>Urgent</strong> in Tasks queue.
           </div>
         )}
 
-        {/* Footer Buttons */}
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
+        {/* Footer */}
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '2px' }}>
           <button
             type="button"
             onClick={onClose}
@@ -471,20 +559,20 @@ export default function MedicineOrderModal({
           </button>
           <button
             type="submit"
-            disabled={!canSubmit}
+            disabled={!selectedFrom || !selectedTo}
             style={{
               padding: '9px 16px',
               borderRadius: '8px',
-              background: '#00c885',
+              background: meta.color,
               color: '#002b49',
               fontSize: '12.5px',
-              fontWeight: '800',
+              fontWeight: '900',
               display: 'flex',
               alignItems: 'center',
               gap: '7px',
             }}
           >
-            <Send size={14} /> Send to Pharmacy &amp; Dispatch
+            <Send size={14} /> Add to Tasks ({selectedFrom?.name || 'Pickup'} → {selectedTo?.name || 'Drop-off'})
           </button>
         </div>
       </form>

@@ -1,35 +1,49 @@
 import React, { useState, useEffect } from 'react';
-import { Clock, Plus, Trash2, X, CalendarClock } from 'lucide-react';
+import { Clock, Plus, Trash2, X, CalendarClock, Pill, FileText, FlaskConical } from 'lucide-react';
 import {
   AVAILABLE_RACKS,
-  COMMON_MEDICINES,
-  getBedDestinations,
+  TASK_TYPES,
+  getFloorLocations,
+  getPharmacyPoint,
+  getTaskMeta,
 } from '../utils/floorHelpers';
 
-export default function ScheduleDeliveryModal({ open, onClose, floor, toPoint, onSave }) {
-  const destinations = getBedDestinations(floor);
+const TYPE_ICONS = {
+  medicine: Pill,
+  report: FileText,
+  sample: FlaskConical,
+};
 
+export default function ScheduleDeliveryModal({ open, onClose, floor, fromPoint, toPoint, onSave }) {
+  const { rooms, beds } = getFloorLocations(floor);
+  const allLocs = [...rooms, ...beds];
+  const pharm = getPharmacyPoint(floor);
+
+  const [taskType, setTaskType] = useState('medicine');
   const [time, setTime] = useState(() => {
     const d = new Date(Date.now() + 60000);
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   });
-  const [selectedTo, setSelectedTo] = useState(toPoint || destinations[0] || null);
+  const [selectedFrom, setSelectedFrom] = useState(fromPoint || pharm);
+  const [selectedTo, setSelectedTo] = useState(toPoint || allLocs[0] || null);
   const [rack, setRack] = useState('Rack 2');
   const [waitSec, setWaitSec] = useState(5);
-  const [medName, setMedName] = useState('');
-  const [medQty, setMedQty] = useState(1);
-  const [medicines, setMedicines] = useState([]);
+  const [itemName, setItemName] = useState('');
+  const [itemQty, setItemQty] = useState(1);
+  const [items, setItems] = useState([]);
 
   useEffect(() => {
     if (!open) return;
     const d = new Date(Date.now() + 60000);
     setTime(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`);
-    setSelectedTo(toPoint || destinations[0] || null);
-    setMedicines([]);
-    setMedName('');
-    setMedQty(1);
+    setTaskType('medicine');
+    setSelectedFrom(fromPoint || pharm);
+    setSelectedTo(toPoint || allLocs[0] || null);
+    setItems([]);
+    setItemName('');
+    setItemQty(1);
     setWaitSec(5);
-  }, [open, toPoint]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!open) return;
@@ -42,35 +56,61 @@ export default function ScheduleDeliveryModal({ open, onClose, floor, toPoint, o
 
   if (!open) return null;
 
-  const handleAddMed = () => {
-    const trimmed = medName.trim();
+  const meta = getTaskMeta(taskType);
+
+  const handleAddItem = () => {
+    const trimmed = itemName.trim();
     if (!trimmed) return;
-    setMedicines(prev => [...prev, { name: trimmed, qty: Math.max(1, Number(medQty) || 1) }]);
-    setMedName('');
-    setMedQty(1);
+    setItems(prev => [...prev, { name: trimmed, qty: Math.max(1, Number(itemQty) || 1) }]);
+    setItemName('');
+    setItemQty(1);
   };
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    let finalMeds = medicines;
-    if (medName.trim()) {
-      finalMeds = [...finalMeds, { name: medName.trim(), qty: Math.max(1, Number(medQty) || 1) }];
+    let finalItems = items;
+    if (itemName.trim()) {
+      finalItems = [...finalItems, { name: itemName.trim(), qty: Math.max(1, Number(itemQty) || 1) }];
     }
-    if (!selectedTo || !time || finalMeds.length === 0) return;
+    if (!selectedFrom || !selectedTo || !time || finalItems.length === 0) return;
 
     onSave({
+      taskType,
       time,
       floorId: floor?.id,
+      from: selectedFrom,
       to: selectedTo,
       rack,
-      medicines: finalMeds,
+      medicines: finalItems,
       waitSec: Math.max(0, Number(waitSec) || 0),
       mode: 'Timer',
     });
     onClose();
   };
 
-  const canSave = Boolean(selectedTo && time && (medicines.length > 0 || medName.trim().length > 0));
+  const canSave = Boolean(selectedFrom && selectedTo && time && (items.length > 0 || itemName.trim().length > 0));
+
+  const renderOptions = (selected) => (
+    <>
+      {selected && !allLocs.some(d => d.name === selected.name && d.x === selected.x) && (
+        <option value={`${selected.name}|${selected.x}|${selected.y}`}>{selected.name}</option>
+      )}
+      {rooms.length > 0 && (
+        <optgroup label="Rooms & Labs">
+          {rooms.map(r => (
+            <option key={`r-${r.name}-${r.x}`} value={`${r.name}|${r.x}|${r.y}`}>{r.name}</option>
+          ))}
+        </optgroup>
+      )}
+      {beds.length > 0 && (
+        <optgroup label="Patient Beds">
+          {beds.map(b => (
+            <option key={`b-${b.name}-${b.x}`} value={`${b.name}|${b.x}|${b.y}`}>{b.name}</option>
+          ))}
+        </optgroup>
+      )}
+    </>
+  );
 
   return (
     <div
@@ -92,17 +132,17 @@ export default function ScheduleDeliveryModal({ open, onClose, floor, toPoint, o
         onClick={e => e.stopPropagation()}
         style={{
           width: '100%',
-          maxWidth: '430px',
+          maxWidth: '440px',
           background: '#002b49',
           color: '#ffffff',
           borderRadius: '14px',
           border: '1px solid #00426b',
-          borderTop: '4px solid #38bdf8',
+          borderTop: `4px solid ${meta.color}`,
           boxShadow: '0 24px 60px rgba(0, 0, 0, 0.45)',
           padding: '20px',
           display: 'flex',
           flexDirection: 'column',
-          gap: '13px',
+          gap: '12px',
           fontFamily: "'Outfit', sans-serif",
         }}
       >
@@ -112,18 +152,18 @@ export default function ScheduleDeliveryModal({ open, onClose, floor, toPoint, o
               width: '34px',
               height: '34px',
               borderRadius: '9px',
-              background: 'rgba(56, 189, 248, 0.16)',
-              border: '1px solid rgba(56, 189, 248, 0.45)',
+              background: meta.bg,
+              border: `1px solid ${meta.border}`,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
             }}>
-              <CalendarClock size={18} color="#38bdf8" />
+              <CalendarClock size={18} color={meta.color} />
             </div>
             <div>
-              <h2 style={{ margin: 0, fontSize: '15.5px', fontWeight: '800' }}>Schedule Auto Delivery</h2>
+              <h2 style={{ margin: 0, fontSize: '15.5px', fontWeight: '800' }}>Schedule Automatic Run</h2>
               <span style={{ fontSize: '11px', color: '#94a3b8' }}>
-                Bot goes to Pharmacy &amp; requests medicine automatically at set time
+                Bot automatically goes to Pickup &amp; delivers on time
               </span>
             </div>
           </div>
@@ -146,20 +186,96 @@ export default function ScheduleDeliveryModal({ open, onClose, floor, toPoint, o
           </button>
         </div>
 
+        {/* Task Type Picker */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
+          {Object.values(TASK_TYPES).map(t => {
+            const Icon = TYPE_ICONS[t.id];
+            const active = taskType === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setTaskType(t.id);
+                  if (t.id === 'medicine') setSelectedFrom(pharm);
+                }}
+                style={{
+                  padding: '7px 6px',
+                  borderRadius: '8px',
+                  background: active ? t.bg : '#001e34',
+                  color: active ? t.color : '#94a3b8',
+                  border: `1.5px solid ${active ? t.color : '#00426b'}`,
+                  fontSize: '11.5px',
+                  fontWeight: '800',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '5px',
+                }}
+              >
+                <Icon size={13} /> {t.short}
+              </button>
+            );
+          })}
+        </div>
+
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
           <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px', color: '#94a3b8', fontWeight: '700' }}>
-            DELIVERY TIME
+            PICKUP (FROM)
+            <select
+              value={selectedFrom ? `${selectedFrom.name}|${selectedFrom.x}|${selectedFrom.y}` : ''}
+              onChange={e => {
+                const [name, x, y] = e.target.value.split('|');
+                setSelectedFrom({ name, x: Number(x), y: Number(y) });
+              }}
+              style={{
+                padding: '8px 8px',
+                borderRadius: '7px',
+                background: '#001e34',
+                border: '1px solid #00426b',
+                color: '#ffffff',
+                fontSize: '12px',
+              }}
+            >
+              {renderOptions(selectedFrom)}
+            </select>
+          </label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px', color: '#94a3b8', fontWeight: '700' }}>
+            DROP-OFF (TO)
+            <select
+              value={selectedTo ? `${selectedTo.name}|${selectedTo.x}|${selectedTo.y}` : ''}
+              onChange={e => {
+                const [name, x, y] = e.target.value.split('|');
+                setSelectedTo({ name, x: Number(x), y: Number(y) });
+              }}
+              style={{
+                padding: '8px 8px',
+                borderRadius: '7px',
+                background: '#001e34',
+                border: '1px solid #00426b',
+                color: '#ffffff',
+                fontSize: '12px',
+              }}
+            >
+              {renderOptions(selectedTo)}
+            </select>
+          </label>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 80px', gap: '8px' }}>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px', color: '#94a3b8', fontWeight: '700' }}>
+            TIME
             <input
               type="time"
               value={time}
               onChange={e => setTime(e.target.value)}
               style={{
-                padding: '8px 10px',
+                padding: '7px 8px',
                 borderRadius: '7px',
                 background: '#001e34',
                 border: '1px solid #00426b',
                 color: '#38bdf8',
-                fontSize: '13px',
+                fontSize: '12.5px',
                 fontWeight: '700',
               }}
             />
@@ -170,12 +286,12 @@ export default function ScheduleDeliveryModal({ open, onClose, floor, toPoint, o
               value={rack}
               onChange={e => setRack(e.target.value)}
               style={{
-                padding: '8px 10px',
+                padding: '7px 8px',
                 borderRadius: '7px',
                 background: '#001e34',
                 border: '1px solid #00426b',
                 color: '#ffffff',
-                fontSize: '12.5px',
+                fontSize: '12px',
                 fontWeight: '600',
               }}
             >
@@ -184,43 +300,15 @@ export default function ScheduleDeliveryModal({ open, onClose, floor, toPoint, o
               ))}
             </select>
           </label>
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 90px', gap: '10px' }}>
           <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px', color: '#94a3b8', fontWeight: '700' }}>
-            PATIENT BED / TARGET
-            <select
-              value={selectedTo ? `${selectedTo.name}|${selectedTo.x}|${selectedTo.y}` : ''}
-              onChange={e => {
-                const [name, x, y] = e.target.value.split('|');
-                setSelectedTo({ name, x: Number(x), y: Number(y) });
-              }}
-              style={{
-                padding: '8px 10px',
-                borderRadius: '7px',
-                background: '#001e34',
-                border: '1px solid #00426b',
-                color: '#ffffff',
-                fontSize: '12.5px',
-              }}
-            >
-              {selectedTo && !destinations.some(d => d.name === selectedTo.name && d.x === selectedTo.x) && (
-                <option value={`${selectedTo.name}|${selectedTo.x}|${selectedTo.y}`}>{selectedTo.name}</option>
-              )}
-              {destinations.map(d => (
-                <option key={`${d.name}-${d.x}-${d.y}`} value={`${d.name}|${d.x}|${d.y}`}>{d.name}</option>
-              ))}
-            </select>
-          </label>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px', color: '#94a3b8', fontWeight: '700' }}>
-            WAIT (SEC)
+            WAIT (S)
             <input
               type="number"
               min="0"
               value={waitSec}
               onChange={e => setWaitSec(e.target.value)}
               style={{
-                padding: '8px',
+                padding: '7px',
                 borderRadius: '7px',
                 background: '#001e34',
                 border: '1px solid #00426b',
@@ -234,20 +322,20 @@ export default function ScheduleDeliveryModal({ open, onClose, floor, toPoint, o
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-          <span style={{ fontSize: '11px', color: '#94a3b8', fontWeight: '700' }}>MEDICINES TO REQUEST</span>
+          <span style={{ fontSize: '11px', color: '#94a3b8', fontWeight: '700' }}>{meta.plural.toUpperCase()} TO CARRY</span>
           <div style={{ display: 'flex', gap: '6px' }}>
             <input
               type="text"
-              list="hamr-sched-medicines"
-              value={medName}
-              onChange={e => setMedName(e.target.value)}
+              list="hamr-sched-items"
+              value={itemName}
+              onChange={e => setItemName(e.target.value)}
               onKeyDown={e => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
-                  handleAddMed();
+                  handleAddItem();
                 }
               }}
-              placeholder="Medicine name…"
+              placeholder={meta.placeholder}
               style={{
                 flex: 1,
                 padding: '7px 10px',
@@ -258,16 +346,16 @@ export default function ScheduleDeliveryModal({ open, onClose, floor, toPoint, o
                 fontSize: '12px',
               }}
             />
-            <datalist id="hamr-sched-medicines">
-              {COMMON_MEDICINES.map(m => <option key={m} value={m} />)}
+            <datalist id="hamr-sched-items">
+              {meta.defaultSuggestions.map(m => <option key={m} value={m} />)}
             </datalist>
             <input
               type="number"
               min="1"
-              value={medQty}
-              onChange={e => setMedQty(e.target.value)}
+              value={itemQty}
+              onChange={e => setItemQty(e.target.value)}
               style={{
-                width: '50px',
+                width: '48px',
                 padding: '7px 4px',
                 borderRadius: '7px',
                 background: '#001e34',
@@ -280,7 +368,7 @@ export default function ScheduleDeliveryModal({ open, onClose, floor, toPoint, o
             />
             <button
               type="button"
-              onClick={handleAddMed}
+              onClick={handleAddItem}
               style={{
                 padding: '0 10px',
                 borderRadius: '7px',
@@ -296,9 +384,9 @@ export default function ScheduleDeliveryModal({ open, onClose, floor, toPoint, o
               <Plus size={14} /> Add
             </button>
           </div>
-          {medicines.length > 0 && (
+          {items.length > 0 && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', marginTop: '2px' }}>
-              {medicines.map((m, i) => (
+              {items.map((m, i) => (
                 <span
                   key={`${m.name}-${i}`}
                   style={{
@@ -312,10 +400,10 @@ export default function ScheduleDeliveryModal({ open, onClose, floor, toPoint, o
                     fontSize: '11.5px',
                   }}
                 >
-                  {m.name} <strong style={{ color: '#00c885' }}>×{m.qty}</strong>
+                  {m.name} <strong style={{ color: meta.color }}>×{m.qty}</strong>
                   <button
                     type="button"
-                    onClick={() => setMedicines(prev => prev.filter((_, idx) => idx !== i))}
+                    onClick={() => setItems(prev => prev.filter((_, idx) => idx !== i))}
                     style={{ background: 'transparent', color: '#ef4444', display: 'flex' }}
                   >
                     <Trash2 size={11} />
@@ -348,7 +436,7 @@ export default function ScheduleDeliveryModal({ open, onClose, floor, toPoint, o
             style={{
               padding: '8px 16px',
               borderRadius: '8px',
-              background: '#38bdf8',
+              background: meta.color,
               color: '#002b49',
               fontSize: '12px',
               fontWeight: '800',

@@ -3,10 +3,11 @@
 
 import { MAP_DIMENSIONS, FLOORS_DATA } from '../data/mapsData.js';
 
-const GRID_SIZE = 10;
+const GRID_SIZE = 10; // 1 grid cell = 1 ft (10 px)
 const COLS = Math.ceil(MAP_DIMENSIONS.width / GRID_SIZE);
 const ROWS = Math.ceil(MAP_DIMENSIONS.height / GRID_SIZE);
-const ROBOT_RADIUS = 12;
+// Calibrated for 41 cm x 38 cm (1.35 ft x 1.25 ft) bot footprint + safety clearance
+const ROBOT_RADIUS = 9;
 
 function pointInBox(px, py, box, padding = 0) {
   return (

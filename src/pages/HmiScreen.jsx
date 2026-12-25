@@ -4,11 +4,14 @@
  * Real-Time Localization Sync with Admin (:5000), 3rd Floor Beds 1-12 & Blue Walkways, Tap-to-Add Waypoints
  */
 import React, { useState, useRef } from 'react';
+import { Calendar } from 'lucide-react';
 import { RobotProvider, useRobot } from '../context/RobotContext';
-import { MAP_DIMENSIONS, FLOORS_DATA } from '../data/mapsData';
+import { MAP_DIMENSIONS, FLOORS_DATA, BOT_DIMENSIONS_PX } from '../data/mapsData';
 import { getLocationLabel, getPharmacyRoomRect } from '../utils/floorHelpers';
 import MapSelectorDropdown from '../components/MapSelectorDropdown';
+import MapRulerOverlay from '../components/MapRulerOverlay';
 import RightPanePanel from '../components/RightPanePanel';
+import MovementHistoryModal from '../components/MovementHistoryModal';
 import '../index.css';
 
 function HmiScreenContent() {
@@ -18,9 +21,11 @@ function HmiScreenContent() {
     status, isEStop, toggleEStop, battery,
     hmiModalOpen, activeHmiWaypoint, activeOrderId, medicineOrders, triggerHmiStart,
     dynamicObstacles, fromPoint, toPoint, setFromPoint, setToPoint,
+    movementHistory, clearMovementHistory,
   } = useRobot();
 
   const [pickMode, setPickMode] = useState('to'); // 'from' | 'to' | null
+  const [showHistory, setShowHistory] = useState(false);
   const svgRef = useRef(null);
 
   const floor = FLOORS_DATA[floorId] || FLOORS_DATA.ground;
@@ -36,9 +41,15 @@ function HmiScreenContent() {
   const handleMapClick = (e) => {
     const svg = svgRef.current;
     if (!svg) return;
-    const rc = svg.getBoundingClientRect();
-    const clickX = Math.round((e.clientX - rc.left) * (MAP_DIMENSIONS.width / rc.width));
-    const clickY = Math.round((e.clientY - rc.top) * (MAP_DIMENSIONS.height / rc.height));
+    const pt = svg.createSVGPoint();
+    pt.x = e.clientX;
+    pt.y = e.clientY;
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return;
+    const svgPt = pt.matrixTransform(ctm.inverse());
+    const clickX = Math.round(svgPt.x);
+    const clickY = Math.round(svgPt.y);
+    if (clickX < 20 || clickX > 980 || clickY < 20 || clickY > 480) return;
     const name = getLocationLabel(floor, clickX, clickY);
 
     if (pickMode === 'from') {
@@ -117,6 +128,25 @@ function HmiScreenContent() {
           </div>
 
           <button
+            type="button"
+            onClick={() => setShowHistory(true)}
+            title="Movement & Battery History Calendar"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '8px 11px',
+              borderRadius: '8px',
+              background: '#001e34',
+              border: '1px solid #00426b',
+              color: '#00c885',
+              cursor: 'pointer',
+            }}
+          >
+            <Calendar size={16} />
+          </button>
+
+          <button
             onClick={toggleEStop}
             style={{
               padding: '10px 18px',
@@ -192,7 +222,7 @@ function HmiScreenContent() {
 
           <svg
             ref={svgRef}
-            viewBox={`0 0 ${MAP_DIMENSIONS.width} ${MAP_DIMENSIONS.height}`}
+            viewBox="-8 -8 1016 520"
             style={{ width: '100%', height: '100%', display: 'block', cursor: 'crosshair' }}
             onClick={handleMapClick}
           >
@@ -205,6 +235,9 @@ function HmiScreenContent() {
 
             {/* White Walkable Corridor */}
             <rect x="20" y="20" width="960" height="460" fill="#ffffff" stroke="#cbd5e1" strokeWidth="2" rx="6" />
+
+            {/* Outer 1-ft Ruler Grid Lines & Scale Calibration */}
+            <MapRulerOverlay />
 
             {/* Render 3rd Floor Blue Walkway Strips */}
             {floor.blueWalkways && floor.blueWalkways.map(b => (
@@ -249,17 +282,32 @@ function HmiScreenContent() {
               </g>
             ))}
 
-            {/* Static Obstacles & Numbered Beds 1 to 12 */}
-            {floor.obstacles.map(o => (
-              <g key={o.id}>
-                <rect x={o.x} y={o.y} width={o.w} height={o.h} fill={o.color || '#ffffff'} stroke={o.border || '#ef4444'} strokeWidth={o.strokeWidth || 2} rx={3} />
-                {o.num && (
-                  <text x={o.x + o.w / 2} y={o.y + o.h / 2} textAnchor="middle" dominantBaseline="middle" fill={o.numColor || '#ef4444'} fontSize={16} fontWeight="900">
-                    {o.num}
-                  </text>
-                )}
-              </g>
-            ))}
+            {/* Static Obstacles & Clickable Numbered Beds (8ft x 4ft) */}
+            {floor.obstacles.map(o => {
+              const isBed = Boolean(o.num || o.name?.toLowerCase().includes('bed'));
+              return (
+                <g
+                  key={o.id}
+                  style={{ cursor: isBed ? 'pointer' : 'default' }}
+                  onClick={isBed ? (e) => {
+                    e.stopPropagation();
+                    const cx = o.x + o.w / 2;
+                    const cy = o.y + o.h / 2;
+                    const tx = Math.max(35, Math.min(965, o.x + (cx < 500 ? o.w + 14 : -14)));
+                    const ty = Math.max(35, Math.min(465, o.y + (cy < 250 ? o.h + 14 : -14)));
+                    setToPoint({ x: Math.round(tx), y: Math.round(ty), name: o.name || `Bed ${o.num}`, floorId });
+                  } : undefined}
+                >
+                  {isBed && <title>{o.name} (8×4 ft) — Tap to set as destination</title>}
+                  <rect x={o.x} y={o.y} width={o.w} height={o.h} fill={o.color || '#ffffff'} stroke={o.border || '#ef4444'} strokeWidth={o.strokeWidth || 2} rx={3} />
+                  {o.num && (
+                    <text x={o.x + o.w / 2} y={o.y + o.h / 2} textAnchor="middle" dominantBaseline="middle" fill={o.numColor || '#ef4444'} fontSize={15} fontWeight="900" style={{ pointerEvents: 'none' }}>
+                      {o.num}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
 
             {/* Dynamic Obstacles */}
             {dynamicObstacles.map((d, i) => (
@@ -315,17 +363,23 @@ function HmiScreenContent() {
               );
             })}
 
-            {/* Pharmacy Alert Badge when Medicine Order is Pending */}
-            {pharmacyRect && pendingFloorOrders.length > 0 && (
-              <g transform={`translate(${pharmacyRect.x + pharmacyRect.w / 2}, ${pharmacyRect.y + 22})`} style={{ pointerEvents: 'none' }}>
-                <rect x="-48" y="-11" width="96" height="22" rx="11" fill="#f59e0b" stroke="#002b49" strokeWidth="1.5">
-                  <animate attributeName="opacity" values="1;0.65;1" dur="1.4s" repeatCount="indefinite" />
-                </rect>
-                <text textAnchor="middle" dominantBaseline="middle" fill="#002b49" fontSize="10" fontWeight="900">
-                  RX PREP ({pendingFloorOrders.length})
-                </text>
-              </g>
-            )}
+            {/* Dynamic Pickup Alert Badges on ANY room/point with pending task */}
+            {pendingFloorOrders.map((ord) => {
+              const px = ord.from?.x ?? (pharmacyRect ? pharmacyRect.x + pharmacyRect.w / 2 : 500);
+              const py = ord.from?.y ?? (pharmacyRect ? pharmacyRect.y + 22 : 250);
+              const badgeColor = ord.taskType === 'report' ? '#38bdf8' : ord.taskType === 'sample' ? '#c084fc' : '#f59e0b';
+              const badgeLabel = ord.taskType === 'report' ? 'REPORT' : ord.taskType === 'sample' ? 'SAMPLE' : 'PICKUP';
+              return (
+                <g key={`badge-${ord.id}`} transform={`translate(${px}, ${py - 46})`} style={{ pointerEvents: 'none' }}>
+                  <rect x="-34" y="-9" width="68" height="18" rx="9" fill={badgeColor} stroke="#002b49" strokeWidth="1.2">
+                    <animate attributeName="opacity" values="1;0.6;1" dur="1.4s" repeatCount="indefinite" />
+                  </rect>
+                  <text textAnchor="middle" dominantBaseline="middle" fill="#002b49" fontSize="8.5" fontWeight="900">
+                    {badgeLabel}
+                  </text>
+                </g>
+              );
+            })}
 
             {/* FROM → TO Preview Line (when idle) */}
             {fromPoint && toPoint && fromPoint.floorId === floorId && toPoint.floorId === floorId && currentPath.length < 2 && (
@@ -367,130 +421,165 @@ function HmiScreenContent() {
               </g>
             )}
 
-            {/* SMALLER LIVE BOT MARKER (Radius 9px) */}
+            {/* CALIBRATED BOT MARKER: 41 cm x 38 cm (13.5 x 12.5 px @ 10 px/ft) */}
             <g transform={`translate(${position.x},${position.y})`}>
               <g transform={`rotate(${heading})`}>
                 <path d="M0,0 L50,-25 A55 55 0 0 1 50 25 Z" fill="url(#hmiLidarScan)" />
-                <line x1="0" y1="0" x2="16" y2="0" stroke="#00c885" strokeWidth="2" />
+                <rect
+                  x={-BOT_DIMENSIONS_PX.length / 2}
+                  y={-BOT_DIMENSIONS_PX.width / 2}
+                  width={BOT_DIMENSIONS_PX.length}
+                  height={BOT_DIMENSIONS_PX.width}
+                  rx="2.5"
+                  fill="#002b49"
+                  stroke={isStuck ? '#ef4444' : statusColor}
+                  strokeWidth="1.8"
+                />
+                {/* Front bumper direction indicator */}
+                <line
+                  x1={BOT_DIMENSIONS_PX.length / 2 - 1}
+                  y1={-BOT_DIMENSIONS_PX.width / 2 + 2}
+                  x2={BOT_DIMENSIONS_PX.length / 2 - 1}
+                  y2={BOT_DIMENSIONS_PX.width / 2 - 2}
+                  stroke="#00c885"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                />
+                {/* Top YDLIDAR X2 puck */}
+                <circle cx="0" cy="0" r="2.8" fill="#00c885" />
               </g>
-              <circle r="9" fill="#002b49" stroke={isStuck ? '#ef4444' : statusColor} strokeWidth="2.5" />
-              <circle r="3" fill="#00c885" />
-              <circle r="14" fill="none" stroke={statusColor} strokeWidth="1.2" opacity="0.7">
-                <animate attributeName="r" values="9;16;9" dur="2s" repeatCount="indefinite" />
+              <circle r="11" fill="none" stroke={statusColor} strokeWidth="1" opacity="0.55">
+                <animate attributeName="r" values="8;15;8" dur="2s" repeatCount="indefinite" />
               </circle>
+              <title>H-AMR • 41×38 cm (1.35×1.25 ft)</title>
             </g>
           </svg>
         </div>
 
-        {/* CLEAN TABBED RIGHT PANE (Route / Pharmacy / Schedule) */}
+        {/* CLEAN TABBED RIGHT PANE (Send / Tasks / Schedule / Visual) */}
         <RightPanePanel variant="hmi" pickMode={pickMode} setPickMode={setPickMode} />
       </div>
 
-      {/* ── ARRIVED / PHARMACY PICKUP TOUCH MODAL ── */}
-      {(hmiModalOpen || status === 'WAITING_HMI_START') && (
-        <div style={{
-          position: 'fixed',
-          inset: 0,
-          background: 'rgba(0, 43, 73, 0.85)',
-          backdropFilter: 'blur(8px)',
-          zIndex: 999,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center'
-        }}>
+      <MovementHistoryModal
+        open={showHistory}
+        onClose={() => setShowHistory(false)}
+        history={movementHistory}
+        onClear={clearMovementHistory}
+      />
+
+      {/* ── UNIVERSAL PICKUP / HANDOVER TOUCH MODAL ── */}
+      {(hmiModalOpen || status === 'WAITING_HMI_START') && (() => {
+        const orderType = activeOrder?.taskType || 'medicine';
+        const emoji = orderType === 'report' ? '📄' : orderType === 'sample' ? '🧪' : '💊';
+        const accent = isPharmacyPickup
+          ? (orderType === 'report' ? '#38bdf8' : orderType === 'sample' ? '#c084fc' : '#f59e0b')
+          : '#00c885';
+        return (
           <div style={{
-            width: '460px',
-            background: '#ffffff',
-            borderRadius: '16px',
-            padding: '28px',
-            boxShadow: '0 20px 40px rgba(0,0,0,0.3)',
-            border: `4px solid ${isPharmacyPickup ? '#f59e0b' : '#00c885'}`,
-            textAlign: 'center',
-            color: '#002b49'
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0, 43, 73, 0.85)',
+            backdropFilter: 'blur(8px)',
+            zIndex: 999,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center'
           }}>
             <div style={{
-              width: '56px',
-              height: '56px',
-              borderRadius: '50%',
-              background: isPharmacyPickup ? 'rgba(245,158,11,0.16)' : 'rgba(0,200,133,0.15)',
-              color: isPharmacyPickup ? '#d97706' : '#00c885',
-              fontSize: '28px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              margin: '0 auto 14px auto'
+              width: '460px',
+              background: '#ffffff',
+              borderRadius: '16px',
+              padding: '28px',
+              boxShadow: '0 20px 40px rgba(0,0,0,0.3)',
+              border: `4px solid ${accent}`,
+              textAlign: 'center',
+              color: '#002b49'
             }}>
-              {isPharmacyPickup ? '💊' : '📍'}
-            </div>
-
-            <h2 style={{ fontSize: '21px', fontWeight: '800', marginBottom: '6px', color: '#002b49' }}>
-              {isPharmacyPickup ? 'PHARMACY PICKUP READY?' : 'ARRIVED AT DESTINATION'}
-            </h2>
-            <p style={{ fontSize: '15px', fontWeight: '800', color: isPharmacyPickup ? '#d97706' : '#00c885', marginBottom: '12px' }}>
-              {isPharmacyPickup
-                ? `Load into ${activeOrder?.rack || 'Designated Rack'} → ${activeOrder?.to?.name || 'Patient Bed'}`
-                : (activeHmiWaypoint?.name || currentWaypoint?.name || 'Staff Handover Station')}
-            </p>
-
-            {activeOrder && (
               <div style={{
-                background: '#f8fafc',
-                padding: '10px 12px',
-                borderRadius: '10px',
-                border: '1px solid #cbd5e1',
-                marginBottom: '14px',
-                textAlign: 'left',
-                fontSize: '12.5px',
+                width: '56px',
+                height: '56px',
+                borderRadius: '50%',
+                background: `${accent}26`,
+                fontSize: '28px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                margin: '0 auto 14px auto'
               }}>
-                <div style={{ fontWeight: '800', color: '#002b49', marginBottom: '6px', fontSize: '11px', letterSpacing: '0.05em' }}>
-                  {isPharmacyPickup ? `LOAD INTO ${activeOrder.rack.toUpperCase()}:` : `COLLECT FROM ${activeOrder.rack.toUpperCase()}:`}
-                </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
-                  {activeOrder.medicines.map((m, i) => (
-                    <span key={`${m.name}-${i}`} style={{ background: '#002b49', color: '#fff', padding: '3px 8px', borderRadius: '6px', fontSize: '11.5px', fontWeight: '600' }}>
-                      {m.name} <strong style={{ color: '#00c885' }}>×{m.qty}</strong>
-                    </span>
-                  ))}
-                </div>
+                {isPharmacyPickup ? emoji : '📍'}
               </div>
-            )}
 
-            <div style={{
-              background: '#f4f8fb',
-              padding: '11px 14px',
-              borderRadius: '10px',
-              fontSize: '12.5px',
-              color: '#475569',
-              marginBottom: '18px',
-              border: '1px solid #d0dce5'
-            }}>
-              {isPharmacyPickup
-                ? 'Please place the prepared medicines into the designated rack and press below to lock and dispatch to the patient bed.'
-                : 'Robot is waiting for hospital staff handover. Press START below once medicines are collected.'}
-            </div>
+              <h2 style={{ fontSize: '21px', fontWeight: '800', marginBottom: '6px', color: '#002b49' }}>
+                {isPharmacyPickup
+                  ? `PICKUP AT ${(activeOrder?.from?.name || 'STATION').toUpperCase()}`
+                  : `ARRIVED AT ${(activeOrder?.to?.name || activeHmiWaypoint?.name || currentWaypoint?.name || 'DESTINATION').toUpperCase()}`}
+              </h2>
+              <p style={{ fontSize: '15px', fontWeight: '800', color: accent, marginBottom: '12px' }}>
+                {isPharmacyPickup
+                  ? `Load into ${activeOrder?.rack || 'Rack'} → Send to ${activeOrder?.to?.name || 'Destination'}`
+                  : `Please collect from ${activeOrder?.rack || 'the robot'}`}
+              </p>
 
-            <button
-              onClick={triggerHmiStart}
-              style={{
-                width: '100%',
-                padding: '15px',
+              {activeOrder && (
+                <div style={{
+                  background: '#f8fafc',
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  border: '1px solid #cbd5e1',
+                  marginBottom: '14px',
+                  textAlign: 'left',
+                  fontSize: '12.5px',
+                }}>
+                  <div style={{ fontWeight: '800', color: '#002b49', marginBottom: '6px', fontSize: '11px', letterSpacing: '0.05em' }}>
+                    {isPharmacyPickup ? `PUT IN ${activeOrder.rack.toUpperCase()}:` : `TAKE FROM ${activeOrder.rack.toUpperCase()}:`}
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                    {activeOrder.medicines.map((m, i) => (
+                      <span key={`${m.name}-${i}`} style={{ background: '#002b49', color: '#fff', padding: '3px 8px', borderRadius: '6px', fontSize: '11.5px', fontWeight: '600' }}>
+                        {m.name} <strong style={{ color: '#00c885' }}>×{m.qty}</strong>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div style={{
+                background: '#f4f8fb',
+                padding: '11px 14px',
                 borderRadius: '10px',
-                background: isPharmacyPickup ? '#f59e0b' : '#00c885',
-                color: '#002b49',
-                fontWeight: '900',
-                fontSize: '15px',
-                border: 'none',
-                cursor: 'pointer',
-                boxShadow: '0 6px 16px rgba(0,200,133,0.35)'
-              }}
-            >
-              {isPharmacyPickup
-                ? `✔ LOADED IN ${activeOrder?.rack || 'RACK'} → DISPATCH`
-                : '▶ PRESS START TO RESUME MISSION'}
-            </button>
+                fontSize: '12.5px',
+                color: '#475569',
+                marginBottom: '18px',
+                border: '1px solid #d0dce5'
+              }}>
+                {isPharmacyPickup
+                  ? `Place the items inside ${activeOrder?.rack || 'the rack'} and tap the button below to send the robot to ${activeOrder?.to?.name || 'its destination'}.`
+                  : 'Tap Done once you have collected the items from the robot.'}
+              </div>
+
+              <button
+                onClick={triggerHmiStart}
+                style={{
+                  width: '100%',
+                  padding: '15px',
+                  borderRadius: '10px',
+                  background: accent,
+                  color: '#002b49',
+                  fontWeight: '900',
+                  fontSize: '15px',
+                  border: 'none',
+                  cursor: 'pointer',
+                  boxShadow: '0 6px 16px rgba(0,200,133,0.3)'
+                }}
+              >
+                {isPharmacyPickup
+                  ? `✔ LOADED IN ${activeOrder?.rack || 'RACK'} → GO TO ${(activeOrder?.to?.name || 'DROP-OFF').toUpperCase()}`
+                  : '✔ COLLECTED — DONE'}
+              </button>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

@@ -56,6 +56,34 @@ function appendLog(logs, text, type = 'info') {
   return [makeLog(text, type), ...((logs || []).slice(0, 40))];
 }
 
+function getDateParts() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const mo = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return {
+    date: `${y}-${mo}-${d}`,
+    time: now.toTimeString().slice(0, 8),
+  };
+}
+
+function appendHistory(history, { floorId, location, event, taskType = 'system', battery = 84 }) {
+  const { date, time } = getDateParts();
+  const floorName = FLOORS_DATA[floorId]?.name || floorId || 'Unknown';
+  const entry = {
+    id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    date,
+    time,
+    floorId: floorId || 'bitmap',
+    floorName,
+    location: location || '—',
+    event: event || '',
+    taskType,
+    battery: Math.max(0, Math.min(100, Math.round(battery ?? 84))),
+  };
+  return [entry, ...((history || []).slice(0, 299))];
+}
+
 function getDefaultRouteForFloor(floorId) {
   const entry = DEFAULT_FROM_TO_BY_FLOOR[floorId];
   if (entry) return entry;
@@ -104,6 +132,21 @@ const INITIAL_STATE = {
   // Pharmacy Medicine Orders & Time-Based Auto Schedules
   medicineOrders: [],
   scheduledDeliveries: [],
+  runAllActive: false,
+  isAllPaused: false,
+  movementHistory: [
+    {
+      id: 'hist-init-1',
+      date: getDateParts().date,
+      time: getDateParts().time,
+      floorId: 'bitmap',
+      floorName: 'BIT Map',
+      location: 'Pharmacy Home Station',
+      event: 'System online — ready for deliveries',
+      taskType: 'system',
+      battery: 84,
+    },
+  ],
 
   logs: [
     { id: 1, ts: '12:00:15', text: 'ROBOTIC_CORE v2.4 initialized. System online.', type: 'info' },
@@ -134,8 +177,17 @@ function sanitizeState(next, fallbackLogs = INITIAL_STATE.logs) {
     trail: Array.isArray(next.trail) ? next.trail : [],
     currentPath: Array.isArray(next.currentPath) ? next.currentPath : [],
     dynamicObstacles: Array.isArray(next.dynamicObstacles) ? next.dynamicObstacles : [],
-    medicineOrders: rawOrders.map(o => ({ ...o, rack: normalizeRackName(o.rack) })),
-    scheduledDeliveries: rawScheds.map(sc => ({ ...sc, rack: normalizeRackName(sc.rack) })),
+    medicineOrders: rawOrders.map(o => ({
+      ...o,
+      rack: normalizeRackName(o.rack),
+      taskType: o.taskType || 'medicine',
+    })),
+    scheduledDeliveries: rawScheds.map(sc => ({
+      ...sc,
+      rack: normalizeRackName(sc.rack),
+      taskType: sc.taskType || 'medicine',
+    })),
+    movementHistory: Array.isArray(next.movementHistory) ? next.movementHistory : [],
     routeWaitSec: typeof next.routeWaitSec === 'number' ? next.routeWaitSec : 5,
     routeMode: next.routeMode === 'Start' ? 'Start' : 'Timer',
   };
@@ -276,6 +328,13 @@ export function RobotProvider({ children }) {
       hmiModalOpen: false,
       activeHmiWaypoint: null,
       activeOrderId: null,
+      movementHistory: appendHistory(prev.movementHistory, {
+        floorId: id,
+        location: spawn.label || 'HOME',
+        event: `Switched map to ${FLOORS_DATA[id]?.name}`,
+        taskType: 'system',
+        battery: prev.battery,
+      }),
       logs: appendLog(prev.logs, `Map changed to ${FLOORS_DATA[id]?.name}`, 'info'),
     }));
   }, [setState]);
@@ -288,6 +347,13 @@ export function RobotProvider({ children }) {
         isEStop: next,
         status: next ? 'E_STOP' : 'IDLE',
         speed: 0,
+        movementHistory: appendHistory(prev.movementHistory, {
+          floorId: prev.floorId,
+          location: `(${Math.round(prev.position.x)}, ${Math.round(prev.position.y)})`,
+          event: next ? 'Emergency Stop engaged' : 'Emergency Stop released',
+          taskType: 'system',
+          battery: prev.battery,
+        }),
         logs: appendLog(prev.logs, next ? 'EMERGENCY STOP ENGAGED!' : 'E-Stop released. System ready.', next ? 'danger' : 'info'),
       };
     });
@@ -427,29 +493,41 @@ export function RobotProvider({ children }) {
     }));
   }, [setState, addLog]);
 
-  /* ── PHARMACY MEDICINE ORDER WORKFLOW ── */
+  /* ── UNIVERSAL DELIVERY TASK WORKFLOW (Medicine / Report / Sample: ANY FROM → ANY TO) ── */
   const createMedicineOrder = useCallback((orderInput) => {
     const s = stateRef.current;
     if (s.isEStop) {
-      addLog('E-Stop active. Cannot dispatch medicine order.', 'danger');
+      addLog('E-Stop active. Release E-Stop before sending robot.', 'danger');
       return null;
     }
 
     const orderFloorId = orderInput.floorId || s.floorId;
     const floor = FLOORS_DATA[orderFloorId] || FLOORS_DATA.bitmap;
     const pharm = getPharmacyPoint(floor);
+    const taskType = ['medicine', 'report', 'sample'].includes(orderInput.taskType) ? orderInput.taskType : 'medicine';
+    const typeLabel = taskType === 'report' ? 'Report' : taskType === 'sample' ? 'Sample' : 'Medicine';
+
+    // Use chosen FROM directly! Only default to Pharmacy if Medicine task has no FROM specified.
+    const rawFrom = orderInput.from || (taskType === 'medicine' ? pharm : s.fromPoint || floor.spawnPoint || pharm);
+    const pickupPt = {
+      x: Math.round(rawFrom.x),
+      y: Math.round(rawFrom.y),
+      name: rawFrom.name || rawFrom.label || 'Pickup',
+    };
+
     const toTarget = orderInput.to || s.toPoint;
     if (!toTarget) {
-      addLog('Select a patient Bed / TO location first.', 'warning');
+      addLog('Select a destination (TO) first.', 'warning');
       return null;
     }
 
-    const orderId = `med-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+    const orderId = `task-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
     const newOrder = {
       id: orderId,
+      taskType,
       createdAt: new Date().toTimeString().slice(0, 5),
       floorId: orderFloorId,
-      from: orderInput.from || s.fromPoint || { x: pharm.x, y: pharm.y, name: pharm.name },
+      from: pickupPt,
       to: { x: Math.round(toTarget.x), y: Math.round(toTarget.y), name: toTarget.name },
       rack: orderInput.rack || 'Rack 1',
       priority: orderInput.priority === 'Urgent' ? 'Urgent' : 'Routine',
@@ -463,20 +541,20 @@ export function RobotProvider({ children }) {
     };
 
     const pickupWp = {
-      id: `wp-pharm-${orderId}`,
-      name: `Pharmacy Pickup (${newOrder.rack})`,
-      x: pharm.x,
-      y: pharm.y,
+      id: `wp-pick-${orderId}`,
+      name: `Pickup: ${pickupPt.name}`,
+      x: pickupPt.x,
+      y: pickupPt.y,
       floorId: orderFloorId,
-      mode: 'Start', // Wait for Nurse to mark Loaded in Rack!
-      waitSec: 0,
-      color: '#f59e0b',
+      mode: newOrder.mode === 'Start' ? 'Start' : 'Timer',
+      waitSec: newOrder.mode === 'Start' ? 0 : 2,
+      color: taskType === 'report' ? '#38bdf8' : taskType === 'sample' ? '#c084fc' : '#f59e0b',
       legType: 'PHARMACY_PICKUP',
       orderId,
     };
 
-    const bedWp = {
-      id: `wp-bed-${orderId}`,
+    const dropWp = {
+      id: `wp-drop-${orderId}`,
       name: newOrder.to.name,
       x: newOrder.to.x,
       y: newOrder.to.y,
@@ -488,37 +566,199 @@ export function RobotProvider({ children }) {
       orderId,
     };
 
-    // Start navigating to Pharmacy immediately so Pharmacy preps while robot travels
-    const startPos = orderFloorId === s.floorId ? s.position : (floor.spawnPoint || { x: pharm.x, y: pharm.y });
-    const path = findPath(orderFloorId, startPos, { x: pharm.x, y: pharm.y }, orderFloorId === s.floorId ? s.dynamicObstacles : []);
-    const medSummary = newOrder.medicines.map(m => `${m.name} x${m.qty}`).join(', ');
-    const srcLabel = newOrder.source === 'SCHEDULE' ? `Scheduled (${newOrder.scheduleTime})` : 'Doctor Rx';
-
+    // ALWAYS add to Tasks queue without auto-starting — user starts from Tasks pane via GO / START ALL!
+    const itemSummary = newOrder.medicines.map(m => `${m.name} x${m.qty}`).join(', ');
     setState(prev => ({
       ...prev,
-      floorId: orderFloorId,
-      position: startPos,
-      fromPoint: { x: pharm.x, y: pharm.y, name: pharm.name, floorId: orderFloorId },
-      toPoint: { x: newOrder.to.x, y: newOrder.to.y, name: newOrder.to.name, floorId: orderFloorId },
-      medicineOrders: [newOrder, ...prev.medicineOrders.slice(0, 30)],
-      waypoints: [pickupWp, bedWp],
-      currentWpIndex: 0,
-      currentPath: path,
-      pathIndex: 0,
-      isMissionActive: true,
-      status: 'NAVIGATING',
-      hmiModalOpen: false,
-      activeHmiWaypoint: null,
-      activeOrderId: orderId,
+      medicineOrders: [...prev.medicineOrders, { ...newOrder, isPaused: false }].slice(-30),
+      movementHistory: appendHistory(prev.movementHistory, {
+        floorId: orderFloorId,
+        location: `${pickupPt.name} → ${newOrder.to.name}`,
+        event: `${newOrder.source === 'SCHEDULE' ? `Scheduled (${newOrder.scheduleTime}) added` : 'Added to Tasks'} (${newOrder.rack}): ${itemSummary || typeLabel}`,
+        taskType,
+        battery: prev.battery,
+      }),
       logs: appendLog(
         prev.logs,
-        `[${srcLabel}] Order sent to Pharmacy (${newOrder.rack}) for ${newOrder.to.name}: ${medSummary || 'Medicines'}`,
-        'warning'
+        `[${newOrder.source === 'SCHEDULE' ? `SCHEDULED ${newOrder.scheduleTime}` : 'QUEUED'}] ${pickupPt.name} → ${newOrder.to.name} (${newOrder.rack}) — Ready in Tasks`,
+        'info'
       ),
     }));
 
     return orderId;
   }, [setState, addLog]);
+
+  const startOrderNow = useCallback((orderId, keepRunAll = false) => {
+    const s = stateRef.current;
+    if (s.isEStop) {
+      addLog('E-Stop active. Release E-Stop first.', 'danger');
+      return;
+    }
+    const order = s.medicineOrders.find(o => o.id === orderId);
+    if (!order || order.status === 'DELIVERED') return;
+
+    // If this exact task is currently PAUSED with a saved path, resume right from where it stopped!
+    if (s.activeOrderId === orderId && s.status === 'PAUSED' && s.currentPath.length > 0) {
+      setState(prev => ({
+        ...prev,
+        status: prev.remainingWaitSec > 0 ? 'WAITING_TIMER' : 'NAVIGATING',
+        isMissionActive: true,
+        isAllPaused: false,
+        medicineOrders: prev.medicineOrders.map(o =>
+          o.id === orderId ? { ...o, isPaused: false } : o
+        ),
+        logs: appendLog(prev.logs, `Resumed: ${order.from?.name} → ${order.to?.name}`, 'info'),
+      }));
+      return;
+    }
+
+    const floor = FLOORS_DATA[order.floorId] || FLOORS_DATA.bitmap;
+    const pickupPt = order.from || floor.spawnPoint || { x: 500, y: 250, name: 'Pickup' };
+    const isLoaded = order.status === 'LOADED';
+    const targetPt = isLoaded ? order.to : pickupPt;
+
+    const pickupWp = {
+      id: `wp-pick-${orderId}`,
+      name: `Pickup: ${pickupPt.name}`,
+      x: pickupPt.x,
+      y: pickupPt.y,
+      floorId: order.floorId,
+      mode: order.mode === 'Start' ? 'Start' : 'Timer',
+      waitSec: order.mode === 'Start' ? 0 : 2,
+      color: order.taskType === 'report' ? '#38bdf8' : order.taskType === 'sample' ? '#c084fc' : '#f59e0b',
+      legType: 'PHARMACY_PICKUP',
+      orderId,
+    };
+    const dropWp = {
+      id: `wp-drop-${orderId}`,
+      name: order.to.name,
+      x: order.to.x,
+      y: order.to.y,
+      floorId: order.floorId,
+      mode: order.mode || 'Timer',
+      waitSec: order.waitSec ?? 5,
+      color: '#00c885',
+      legType: 'PATIENT_DELIVERY',
+      orderId,
+    };
+
+    const startPos = order.floorId === s.floorId ? s.position : (floor.spawnPoint || s.position);
+    const path = findPath(order.floorId, startPos, { x: targetPt.x, y: targetPt.y }, order.floorId === s.floorId ? s.dynamicObstacles : []);
+
+    setState(prev => ({
+      ...prev,
+      floorId: order.floorId,
+      position: startPos,
+      waypoints: isLoaded ? [dropWp] : [pickupWp, dropWp],
+      currentWpIndex: 0,
+      currentPath: path,
+      pathIndex: 0,
+      isMissionActive: true,
+      runAllActive: keepRunAll ? true : prev.runAllActive,
+      isAllPaused: false,
+      status: 'NAVIGATING',
+      hmiModalOpen: false,
+      activeHmiWaypoint: null,
+      activeOrderId: orderId,
+      medicineOrders: prev.medicineOrders.map(o =>
+        o.id === orderId ? { ...o, isPaused: false } : o
+      ),
+      movementHistory: appendHistory(prev.movementHistory, {
+        floorId: order.floorId,
+        location: targetPt.name,
+        event: isLoaded ? `Resumed delivery (${order.rack}) → ${order.to.name}` : `Started pickup at ${pickupPt.name} (${order.rack})`,
+        taskType: order.taskType || 'medicine',
+        battery: prev.battery,
+      }),
+      logs: appendLog(prev.logs, `Started task: ${pickupPt.name} → ${order.to.name} (${order.rack})`, 'success'),
+    }));
+  }, [setState, addLog]);
+
+  const togglePauseOrder = useCallback((orderId) => {
+    setState(prev => {
+      const target = prev.medicineOrders.find(o => o.id === orderId);
+      if (!target || target.status === 'DELIVERED') return prev;
+      const isAct = prev.activeOrderId === orderId;
+      const nextPaused = !target.isPaused;
+      return {
+        ...prev,
+        medicineOrders: prev.medicineOrders.map(o =>
+          o.id === orderId ? { ...o, isPaused: nextPaused } : o
+        ),
+        status: isAct
+          ? (nextPaused ? 'PAUSED' : (prev.remainingWaitSec > 0 ? 'WAITING_TIMER' : 'NAVIGATING'))
+          : prev.status,
+        speed: isAct && nextPaused ? 0 : prev.speed,
+        logs: appendLog(
+          prev.logs,
+          `${nextPaused ? 'Paused' : 'Resumed'} task: ${target.from?.name || 'Pickup'} → ${target.to?.name}`,
+          nextPaused ? 'warning' : 'info'
+        ),
+      };
+    });
+  }, [setState]);
+
+  const togglePauseAll = useCallback(() => {
+    setState(prev => {
+      const pausing = !prev.isAllPaused && prev.status !== 'PAUSED';
+      if (pausing) {
+        return {
+          ...prev,
+          isAllPaused: true,
+          status: prev.isMissionActive || prev.status === 'NAVIGATING' || prev.status === 'WAITING_TIMER' ? 'PAUSED' : prev.status,
+          speed: 0,
+          logs: appendLog(prev.logs, 'All tasks PAUSED.', 'warning'),
+        };
+      }
+      return {
+        ...prev,
+        isAllPaused: false,
+        status: prev.status === 'PAUSED'
+          ? (prev.remainingWaitSec > 0 ? 'WAITING_TIMER' : 'NAVIGATING')
+          : prev.status,
+        logs: appendLog(prev.logs, 'All tasks RESUMED.', 'success'),
+      };
+    });
+  }, [setState]);
+
+  const startAllTasks = useCallback(() => {
+    const s = stateRef.current;
+    if (s.isEStop) {
+      addLog('E-Stop active. Release E-Stop first.', 'danger');
+      return;
+    }
+    // If paused mid-task, just resume!
+    if (s.activeOrderId && (s.status === 'PAUSED' || s.isAllPaused)) {
+      startOrderNow(s.activeOrderId, true);
+      return;
+    }
+    const firstPending = s.medicineOrders.find(o => o.status !== 'DELIVERED' && !o.isPaused);
+    if (!firstPending) {
+      addLog('No unpaused pending tasks to start.', 'warning');
+      return;
+    }
+    startOrderNow(firstPending.id, true);
+  }, [addLog, startOrderNow]);
+
+  const moveOrderUp = useCallback((orderId) => {
+    setState(prev => {
+      const idx = prev.medicineOrders.findIndex(o => o.id === orderId);
+      if (idx <= 0) return prev;
+      const next = [...prev.medicineOrders];
+      [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+      return { ...prev, medicineOrders: next };
+    });
+  }, [setState]);
+
+  const moveOrderDown = useCallback((orderId) => {
+    setState(prev => {
+      const idx = prev.medicineOrders.findIndex(o => o.id === orderId);
+      if (idx < 0 || idx >= prev.medicineOrders.length - 1) return prev;
+      const next = [...prev.medicineOrders];
+      [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+      return { ...prev, medicineOrders: next };
+    });
+  }, [setState]);
 
   const markOrderReady = useCallback((orderId) => {
     setState(prev => {
@@ -531,7 +771,7 @@ export function RobotProvider({ children }) {
         ),
         logs: appendLog(
           prev.logs,
-          `Pharmacy READY: ${target.to.name} medicines picked & kept ready for ${target.rack}.`,
+          `Ready at ${target.from?.name || 'Pickup'}: kept ready for ${target.to.name} (${target.rack}).`,
           'info'
         ),
       };
@@ -580,6 +820,13 @@ export function RobotProvider({ children }) {
       hmiModalOpen: false,
       activeHmiWaypoint: null,
       activeOrderId: orderId,
+      movementHistory: appendHistory(prev.movementHistory, {
+        floorId: order.floorId,
+        location: order.from?.name || 'Pickup',
+        event: `Loaded in ${order.rack} → Departed to ${order.to.name}`,
+        taskType: order.taskType || 'medicine',
+        battery: prev.battery,
+      }),
       logs: appendLog(
         prev.logs,
         `Loaded in ${order.rack} & locked! Dispatched to ${order.to.name}.`,
@@ -592,12 +839,28 @@ export function RobotProvider({ children }) {
     setState(prev => {
       const target = prev.medicineOrders.find(o => o.id === orderId);
       if (!target) return prev;
+      const wasActive = prev.activeOrderId === orderId;
+      const nextBattery = Math.max(10, prev.battery - 1);
       return {
         ...prev,
+        battery: nextBattery,
         medicineOrders: prev.medicineOrders.map(o =>
-          o.id === orderId ? { ...o, status: 'DELIVERED' } : o
+          o.id === orderId ? { ...o, status: 'DELIVERED', completedAt: Date.now() } : o
         ),
-        activeOrderId: prev.activeOrderId === orderId ? null : prev.activeOrderId,
+        activeOrderId: wasActive ? null : prev.activeOrderId,
+        isMissionActive: wasActive ? false : prev.isMissionActive,
+        status: wasActive ? 'IDLE' : prev.status,
+        currentPath: wasActive ? [] : prev.currentPath,
+        speed: wasActive ? 0 : prev.speed,
+        hmiModalOpen: wasActive ? false : prev.hmiModalOpen,
+        activeHmiWaypoint: wasActive ? null : prev.activeHmiWaypoint,
+        movementHistory: appendHistory(prev.movementHistory, {
+          floorId: target.floorId,
+          location: target.to?.name || 'Destination',
+          event: `Delivered ${target.from?.name || ''} → ${target.to?.name || ''} (${target.rack} freed)`,
+          taskType: target.taskType || 'medicine',
+          battery: nextBattery,
+        }),
         logs: appendLog(
           prev.logs,
           `Delivery COMPLETE: ${target.to.name} received (${target.rack} is now FREE).`,
@@ -606,6 +869,39 @@ export function RobotProvider({ children }) {
       };
     });
   }, [setState]);
+
+  const clearMovementHistory = useCallback(() => {
+    setState(prev => ({ ...prev, movementHistory: [] }));
+  }, [setState]);
+
+  // Auto-delete completed (grey) tasks after 2.5s & auto-start the next queued task if idle!
+  useEffect(() => {
+    const hasCompleted = state.medicineOrders.some(o => o.status === 'DELIVERED');
+    if (!hasCompleted) return;
+
+    const timer = setTimeout(() => {
+      setState(prev => {
+        const remaining = prev.medicineOrders.filter(o => o.status !== 'DELIVERED');
+        return {
+          ...prev,
+          medicineOrders: remaining,
+        };
+      });
+
+      // After removing completed task, only auto-start next queued task if START ALL is active & not paused!
+      const s = stateRef.current;
+      if (s.runAllActive && !s.isAllPaused && !s.isEStop && !s.activeOrderId && !s.isMissionActive && s.status === 'IDLE') {
+        const nextQueued = s.medicineOrders.find(o => o.status !== 'DELIVERED' && !o.isPaused);
+        if (nextQueued) {
+          startOrderNow(nextQueued.id, true);
+        } else {
+          setState(prev => ({ ...prev, runAllActive: false }));
+        }
+      }
+    }, 2500);
+
+    return () => clearTimeout(timer);
+  }, [state.medicineOrders, setState, startOrderNow]);
 
   const deleteOrder = useCallback((orderId) => {
     setState(prev => ({
@@ -627,8 +923,10 @@ export function RobotProvider({ children }) {
     const newSched = {
       id: `sch-${Date.now().toString(36)}`,
       enabled: true,
+      taskType: sched.taskType || 'medicine',
       time: sched.time || '09:00',
       floorId: sched.floorId || stateRef.current.floorId,
+      from: sched.from || null,
       to: sched.to,
       rack: sched.rack || 'Rack 2',
       medicines: Array.isArray(sched.medicines) ? sched.medicines : [],
@@ -641,7 +939,7 @@ export function RobotProvider({ children }) {
       scheduledDeliveries: [newSched, ...prev.scheduledDeliveries],
       logs: appendLog(
         prev.logs,
-        `Scheduled auto delivery @ ${newSched.time} → ${newSched.to?.name} (${newSched.rack})`,
+        `Scheduled @ ${newSched.time}: ${newSched.from?.name || 'Pickup'} → ${newSched.to?.name} (${newSched.rack})`,
         'info'
       ),
     }));
@@ -674,7 +972,9 @@ export function RobotProvider({ children }) {
       ),
     }));
     createMedicineOrder({
+      taskType: sched.taskType || 'medicine',
       floorId: sched.floorId,
+      from: sched.from,
       to: sched.to,
       rack: sched.rack,
       priority: 'Routine',
@@ -807,8 +1107,11 @@ export function RobotProvider({ children }) {
       : s.medicineOrders;
 
     if (nextIdx >= s.waypoints.length) {
+      const doneOrder = currentWp?.orderId ? s.medicineOrders.find(o => o.id === currentWp.orderId) : null;
+      const nextBattery = doneOrder ? Math.max(10, s.battery - 1) : s.battery;
       setState(prev => ({
         ...prev,
+        battery: nextBattery,
         medicineOrders: updatedOrders,
         isMissionActive: false,
         currentWpIndex: -1,
@@ -818,6 +1121,15 @@ export function RobotProvider({ children }) {
         hmiModalOpen: false,
         activeHmiWaypoint: null,
         activeOrderId: null,
+        movementHistory: appendHistory(prev.movementHistory, {
+          floorId: prev.floorId,
+          location: currentWp?.name || 'Destination',
+          event: doneOrder
+            ? `Collected & completed (${doneOrder.rack} freed)`
+            : 'Delivery confirmed on HMI',
+          taskType: doneOrder?.taskType || 'system',
+          battery: nextBattery,
+        }),
         logs: appendLog(prev.logs, 'Mission complete! Delivery confirmed.', 'success'),
       }));
       return;
@@ -915,10 +1227,17 @@ export function RobotProvider({ children }) {
             hmiModalOpen: true,
             activeHmiWaypoint: wp,
             speed: 0,
+            movementHistory: appendHistory(prev.movementHistory, {
+              floorId: prev.floorId,
+              location: wp.name.replace('Pickup: ', ''),
+              event: wp.legType === 'PHARMACY_PICKUP' ? 'Arrived at pickup — waiting to load rack' : 'Arrived — waiting for staff handover',
+              taskType: prev.medicineOrders.find(o => o.id === wp.orderId)?.taskType || 'system',
+              battery: prev.battery,
+            }),
             logs: appendLog(
               prev.logs,
               wp.legType === 'PHARMACY_PICKUP'
-                ? 'Arrived at Pharmacy! Waiting for Nurse to load medicines into Rack.'
+                ? `Arrived at ${wp.name}! Waiting for staff to load items into Rack.`
                 : `Arrived at ${wp.name}. Awaiting HMI START press.`,
               'warning'
             ),
@@ -972,8 +1291,11 @@ export function RobotProvider({ children }) {
 
           const nextIdx = prev.currentWpIndex + 1;
           if (nextIdx >= prev.waypoints.length) {
+            const doneOrder = currentWp?.orderId ? prev.medicineOrders.find(o => o.id === currentWp.orderId) : null;
+            const nextBattery = doneOrder ? Math.max(10, prev.battery - 1) : prev.battery;
             return {
               ...prev,
+              battery: nextBattery,
               medicineOrders: updatedOrders,
               isMissionActive: false,
               currentWpIndex: -1,
@@ -982,10 +1304,19 @@ export function RobotProvider({ children }) {
               speed: 0,
               remainingWaitSec: 0,
               activeOrderId: null,
+              movementHistory: appendHistory(prev.movementHistory, {
+                floorId: prev.floorId,
+                location: currentWp?.name || 'Destination',
+                event: doneOrder
+                  ? `Completed ${doneOrder.from?.name || ''} → ${doneOrder.to?.name || ''} (${doneOrder.rack} freed)`
+                  : `Arrived & finished wait at ${currentWp?.name || 'Stop'}`,
+                taskType: doneOrder?.taskType || 'system',
+                battery: nextBattery,
+              }),
               logs: appendLog(
                 prev.logs,
                 currentWp?.legType === 'PATIENT_DELIVERY'
-                  ? `Medicine delivered at ${currentWp.name}! Mission complete.`
+                  ? `Delivered at ${currentWp.name}! Task completed.`
                   : 'Mission complete! All waypoints visited.',
                 'success'
               ),
@@ -993,16 +1324,37 @@ export function RobotProvider({ children }) {
           }
           const wp = prev.waypoints[nextIdx];
           const path = findPath(wp.floorId || prev.floorId, prev.position, { x: wp.x, y: wp.y }, prev.dynamicObstacles);
+          const pickedUpOrder = currentWp?.legType === 'PHARMACY_PICKUP' && currentWp.orderId
+            ? prev.medicineOrders.find(o => o.id === currentWp.orderId)
+            : null;
+          const nextOrders = pickedUpOrder
+            ? updatedOrders.map(o => o.id === pickedUpOrder.id ? { ...o, status: 'LOADED' } : o)
+            : updatedOrders;
           return {
             ...prev,
-            medicineOrders: updatedOrders,
+            medicineOrders: nextOrders,
             currentWpIndex: nextIdx,
             currentPath: path,
             pathIndex: 0,
             status: 'NAVIGATING',
             floorId: wp.floorId || prev.floorId,
             remainingWaitSec: 0,
-            logs: appendLog(prev.logs, `Timer ended → Proceeding to #${nextIdx + 1}: ${wp.name}`, 'info'),
+            movementHistory: pickedUpOrder
+              ? appendHistory(prev.movementHistory, {
+                floorId: prev.floorId,
+                location: pickedUpOrder.from?.name || 'Pickup',
+                event: `Picked up (${pickedUpOrder.rack}) → Heading to ${pickedUpOrder.to?.name}`,
+                taskType: pickedUpOrder.taskType || 'medicine',
+                battery: prev.battery,
+              })
+              : prev.movementHistory,
+            logs: appendLog(
+              prev.logs,
+              pickedUpOrder
+                ? `Picked up at ${pickedUpOrder.from?.name} (${pickedUpOrder.rack}) → Heading to ${pickedUpOrder.to?.name}`
+                : `Timer ended → Proceeding to #${nextIdx + 1}: ${wp.name}`,
+              'info'
+            ),
           };
         }
         return { ...prev, remainingWaitSec: prev.remainingWaitSec - 1 };
@@ -1029,6 +1381,13 @@ export function RobotProvider({ children }) {
       activeOrderId: null,
       hmiModalOpen: false,
       activeHmiWaypoint: null,
+      movementHistory: appendHistory(prev.movementHistory, {
+        floorId: s.floorId,
+        location: home.label || 'Home Station',
+        event: 'Returned back to Home Station',
+        taskType: 'system',
+        battery: prev.battery,
+      }),
       logs: appendLog(prev.logs, `Cleared waypoints! Returning HOME to ${home.label || 'Station'} (${home.x}, ${home.y})`, 'warning'),
     }));
   }, [setState]);
@@ -1044,13 +1403,20 @@ export function RobotProvider({ children }) {
     swapFromTo,
     setRouteConfig,
     dispatchFromTo,
-    // Pharmacy & medicines
+    // Tasks Queue (Medicine / Report / Sample)
     createMedicineOrder,
+    startOrderNow,
+    startAllTasks,
+    togglePauseOrder,
+    togglePauseAll,
+    moveOrderUp,
+    moveOrderDown,
     markOrderReady,
     markOrderLoadedAndDispatch,
     markOrderDelivered,
     deleteOrder,
     clearDeliveredOrders,
+    clearMovementHistory,
     // Time-based scheduler
     addSchedule,
     toggleSchedule,

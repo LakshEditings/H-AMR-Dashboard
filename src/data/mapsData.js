@@ -1,6 +1,14 @@
 // Hospital AMR Maps Configuration
-// Dimensions: 1000 x 500
+// Dimensions: 1000 x 500 | Scale calibrated to Standard Hospital Bed (8 ft x 4 ft) = 80 x 40 px
 export const MAP_DIMENSIONS = { width: 1000, height: 500 };
+export const PIXELS_PER_FOOT = 10; // 1 ft = 10 px -> 96 ft x 46 ft inner hospital floor
+export const CM_PER_FOOT = 30.48;
+export const BED_DIMENSIONS_FT = { length: 8, width: 4 };
+export const BOT_DIMENSIONS_CM = { length: 41, width: 38 }; // 410 x 380 mm (~1.35 ft x 1.25 ft)
+export const BOT_DIMENSIONS_PX = {
+  length: +((BOT_DIMENSIONS_CM.length / CM_PER_FOOT) * PIXELS_PER_FOOT).toFixed(1), // 13.5 px
+  width: +((BOT_DIMENSIONS_CM.width / CM_PER_FOOT) * PIXELS_PER_FOOT).toFixed(1),   // 12.5 px
+};
 
 export const FLOORS_DATA = {
   ground: {
@@ -68,18 +76,19 @@ export const FLOORS_DATA = {
       { id: 'lab_1', name: 'Lab', x: 240, y: 310, w: 390, h: 170, color: 'rgba(59, 130, 246, 0.08)', labelPos: { x: 435, y: 400 } },
     ],
     obstacles: [
-      { id: 'icu1_b1', name: 'Bed 1', x: 45, y: 35, w: 65, h: 30, color: '#facc15', border: '#ca8a04' },
-      { id: 'icu1_b2', name: 'Bed 2', x: 150, y: 35, w: 65, h: 30, color: '#facc15', border: '#ca8a04' },
-      { id: 'icu1_b3', name: 'Bed 3', x: 45, y: 80, w: 65, h: 30, color: '#facc15', border: '#ca8a04' },
-      { id: 'icu1_b4', name: 'Bed 4', x: 150, y: 80, w: 65, h: 30, color: '#facc15', border: '#ca8a04' },
-      { id: 'icu1_b5', name: 'Bed 5', x: 45, y: 125, w: 65, h: 30, color: '#facc15', border: '#ca8a04' },
-      { id: 'icu1_b6', name: 'Bed 6', x: 150, y: 125, w: 65, h: 30, color: '#facc15', border: '#ca8a04' },
-      { id: 'icu1_b7', name: 'Bed 7', x: 45, y: 250, w: 65, h: 30, color: '#facc15', border: '#ca8a04' },
-      { id: 'icu1_b8', name: 'Bed 8', x: 150, y: 250, w: 65, h: 30, color: '#facc15', border: '#ca8a04' },
-      { id: 'icu1_b9', name: 'Bed 9', x: 45, y: 295, w: 65, h: 30, color: '#facc15', border: '#ca8a04' },
-      { id: 'icu1_b10', name: 'Bed 10', x: 150, y: 295, w: 65, h: 30, color: '#facc15', border: '#ca8a04' },
-      { id: 'icu1_b11', name: 'Bed 11', x: 45, y: 340, w: 65, h: 30, color: '#facc15', border: '#ca8a04' },
-      { id: 'icu1_b12', name: 'Bed 12', x: 150, y: 340, w: 65, h: 30, color: '#facc15', border: '#ca8a04' },
+      // Standard 8ft x 4ft beds (80 x 40 px at 10 px/ft)
+      { id: 'icu1_b1', name: 'Bed 1', x: 35, y: 35, w: 80, h: 40, color: '#facc15', border: '#ca8a04', num: 1, numColor: '#713f12' },
+      { id: 'icu1_b2', name: 'Bed 2', x: 135, y: 35, w: 80, h: 40, color: '#facc15', border: '#ca8a04', num: 2, numColor: '#713f12' },
+      { id: 'icu1_b3', name: 'Bed 3', x: 35, y: 90, w: 80, h: 40, color: '#facc15', border: '#ca8a04', num: 3, numColor: '#713f12' },
+      { id: 'icu1_b4', name: 'Bed 4', x: 135, y: 90, w: 80, h: 40, color: '#facc15', border: '#ca8a04', num: 4, numColor: '#713f12' },
+      { id: 'icu1_b5', name: 'Bed 5', x: 35, y: 145, w: 80, h: 40, color: '#facc15', border: '#ca8a04', num: 5, numColor: '#713f12' },
+      { id: 'icu1_b6', name: 'Bed 6', x: 135, y: 145, w: 80, h: 40, color: '#facc15', border: '#ca8a04', num: 6, numColor: '#713f12' },
+      { id: 'icu1_b7', name: 'Bed 7', x: 35, y: 255, w: 80, h: 40, color: '#facc15', border: '#ca8a04', num: 7, numColor: '#713f12' },
+      { id: 'icu1_b8', name: 'Bed 8', x: 135, y: 255, w: 80, h: 40, color: '#facc15', border: '#ca8a04', num: 8, numColor: '#713f12' },
+      { id: 'icu1_b9', name: 'Bed 9', x: 35, y: 315, w: 80, h: 40, color: '#facc15', border: '#ca8a04', num: 9, numColor: '#713f12' },
+      { id: 'icu1_b10', name: 'Bed 10', x: 135, y: 315, w: 80, h: 40, color: '#facc15', border: '#ca8a04', num: 10, numColor: '#713f12' },
+      { id: 'icu1_b11', name: 'Bed 11', x: 35, y: 375, w: 80, h: 40, color: '#facc15', border: '#ca8a04', num: 11, numColor: '#713f12' },
+      { id: 'icu1_b12', name: 'Bed 12', x: 135, y: 375, w: 80, h: 40, color: '#facc15', border: '#ca8a04', num: 12, numColor: '#713f12' },
     ],
     walls: [
       [20, 20, 980, 20], [980, 20, 980, 480], [980, 480, 20, 480], [20, 480, 20, 20],
@@ -114,8 +123,8 @@ export const FLOORS_DATA = {
       { id: 'surgery_halls', name: 'Surgery Halls', x: 640, y: 20, w: 340, h: 460, color: 'rgba(239, 68, 68, 0.08)', labelPos: { x: 800, y: 230 } },
     ],
     obstacles: [
-      { id: 'gen_b1', name: 'Bed 1', x: 45, y: 35, w: 60, h: 22, color: '#facc15', border: '#ca8a04' },
-      { id: 'gen_b2', name: 'Bed 2', x: 155, y: 35, w: 60, h: 22, color: '#facc15', border: '#ca8a04' },
+      { id: 'gen_b1', name: 'Bed 1', x: 35, y: 40, w: 80, h: 40, color: '#facc15', border: '#ca8a04', num: 1, numColor: '#713f12' },
+      { id: 'gen_b2', name: 'Bed 2', x: 135, y: 40, w: 80, h: 40, color: '#facc15', border: '#ca8a04', num: 2, numColor: '#713f12' },
       { id: 'surg_c1', name: 'Surgery Cabin 1', x: 660, y: 35, w: 115, h: 90, color: '#fef08a', border: '#000' },
       { id: 'surg_c2', name: 'Surgery Cabin 2', x: 820, y: 35, w: 120, h: 90, color: '#fef08a', border: '#000' },
     ],
@@ -152,21 +161,21 @@ export const FLOORS_DATA = {
       { id: 'blue_h_top', name: 'Top Blue Barrier', x: 230, y: 210, w: 640, h: 32, color: '#0099cc', border: '#002b49' },
       { id: 'blue_h_bot', name: 'Bottom Blue Barrier', x: 230, y: 258, w: 640, h: 32, color: '#0099cc', border: '#002b49' },
 
-      // ── TOP ROW BEDS (1 to 6) ──
-      { id: 'b_1', name: 'Bed 1', x: 230, y: 100, w: 85, h: 45, color: '#ffffff', border: '#000000', num: 1 },
-      { id: 'b_2', name: 'Bed 2', x: 325, y: 100, w: 85, h: 45, color: '#ffffff', border: '#000000', num: 2 },
-      { id: 'b_3', name: 'Bed 3', x: 455, y: 100, w: 85, h: 45, color: '#ffffff', border: '#000000', num: 3 },
-      { id: 'b_4', name: 'Bed 4', x: 550, y: 100, w: 85, h: 45, color: '#ffffff', border: '#000000', num: 4 },
-      { id: 'b_5', name: 'Bed 5', x: 680, y: 100, w: 85, h: 45, color: '#ffffff', border: '#000000', num: 5 },
-      { id: 'b_6', name: 'Bed 6', x: 775, y: 100, w: 85, h: 45, color: '#ffffff', border: '#000000', num: 6 },
+      // ── TOP ROW BEDS (1 to 6) — Standard 8ft x 4ft (80 x 40 px) ──
+      { id: 'b_1', name: 'Bed 1', x: 230, y: 100, w: 80, h: 40, color: '#ffffff', border: '#000000', num: 1 },
+      { id: 'b_2', name: 'Bed 2', x: 325, y: 100, w: 80, h: 40, color: '#ffffff', border: '#000000', num: 2 },
+      { id: 'b_3', name: 'Bed 3', x: 455, y: 100, w: 80, h: 40, color: '#ffffff', border: '#000000', num: 3 },
+      { id: 'b_4', name: 'Bed 4', x: 550, y: 100, w: 80, h: 40, color: '#ffffff', border: '#000000', num: 4 },
+      { id: 'b_5', name: 'Bed 5', x: 680, y: 100, w: 80, h: 40, color: '#ffffff', border: '#000000', num: 5 },
+      { id: 'b_6', name: 'Bed 6', x: 775, y: 100, w: 80, h: 40, color: '#ffffff', border: '#000000', num: 6 },
 
-      // ── BOTTOM ROW BEDS (7 to 12) ──
-      { id: 'b_7', name: 'Bed 7', x: 230, y: 355, w: 85, h: 45, color: '#ffffff', border: '#000000', num: 7 },
-      { id: 'b_8', name: 'Bed 8', x: 325, y: 355, w: 85, h: 45, color: '#ffffff', border: '#000000', num: 8 },
-      { id: 'b_9', name: 'Bed 9', x: 455, y: 355, w: 85, h: 45, color: '#ffffff', border: '#000000', num: 9 },
-      { id: 'b_10', name: 'Bed 10', x: 550, y: 355, w: 85, h: 45, color: '#ffffff', border: '#000000', num: 10 },
-      { id: 'b_11', name: 'Bed 11', x: 680, y: 355, w: 85, h: 45, color: '#ffffff', border: '#000000', num: 11 },
-      { id: 'b_12', name: 'Bed 12', x: 775, y: 355, w: 85, h: 45, color: '#ffffff', border: '#000000', num: 12 },
+      // ── BOTTOM ROW BEDS (7 to 12) — Standard 8ft x 4ft (80 x 40 px) ──
+      { id: 'b_7', name: 'Bed 7', x: 230, y: 355, w: 80, h: 40, color: '#ffffff', border: '#000000', num: 7 },
+      { id: 'b_8', name: 'Bed 8', x: 325, y: 355, w: 80, h: 40, color: '#ffffff', border: '#000000', num: 8 },
+      { id: 'b_9', name: 'Bed 9', x: 455, y: 355, w: 80, h: 40, color: '#ffffff', border: '#000000', num: 9 },
+      { id: 'b_10', name: 'Bed 10', x: 550, y: 355, w: 80, h: 40, color: '#ffffff', border: '#000000', num: 10 },
+      { id: 'b_11', name: 'Bed 11', x: 680, y: 355, w: 80, h: 40, color: '#ffffff', border: '#000000', num: 11 },
+      { id: 'b_12', name: 'Bed 12', x: 775, y: 355, w: 80, h: 40, color: '#ffffff', border: '#000000', num: 12 },
 
       // ── RIGHT SIDE BLOCKS ──
       { id: 'b_r1', name: 'Right Station 1', x: 880, y: 40, w: 55, h: 140, color: '#ffffff', border: '#000000' },
@@ -210,20 +219,20 @@ export const FLOORS_DATA = {
       { id: 'restroom_br', name: 'Restroom', x: 730, y: 380, w: 250, h: 100, color: 'rgba(239, 68, 68, 0.04)', labelPos: { x: 855, y: 430 }, labelColor: '#ef4444', fontSize: 22 },
     ],
     obstacles: [
-      // ── GIRLS BED SIDE BEDS (1 to 6) — Identical Size (85x40), Blue Outline, Numbered 1 to 6 ──
-      { id: 'bit_b1', name: 'Bed 1', x: 35, y: 150, w: 85, h: 40, color: 'rgba(0, 153, 255, 0.08)', border: '#00a8ff', strokeWidth: 2.5, num: 1, numColor: '#0077cc' },
-      { id: 'bit_b2', name: 'Bed 2', x: 35, y: 225, w: 85, h: 40, color: 'rgba(0, 153, 255, 0.08)', border: '#00a8ff', strokeWidth: 2.5, num: 2, numColor: '#0077cc' },
-      { id: 'bit_b3', name: 'Bed 3', x: 35, y: 300, w: 85, h: 40, color: 'rgba(0, 153, 255, 0.08)', border: '#00a8ff', strokeWidth: 2.5, num: 3, numColor: '#0077cc' },
-      { id: 'bit_b4', name: 'Bed 4', x: 35, y: 375, w: 85, h: 40, color: 'rgba(0, 153, 255, 0.08)', border: '#00a8ff', strokeWidth: 2.5, num: 4, numColor: '#0077cc' },
-      { id: 'bit_b5', name: 'Bed 5', x: 165, y: 355, w: 85, h: 40, color: 'rgba(0, 153, 255, 0.08)', border: '#00a8ff', strokeWidth: 2.5, num: 5, numColor: '#0077cc' },
-      { id: 'bit_b6', name: 'Bed 6', x: 165, y: 425, w: 85, h: 40, color: 'rgba(0, 153, 255, 0.08)', border: '#00a8ff', strokeWidth: 2.5, num: 6, numColor: '#0077cc' },
+      // ── GIRLS BED SIDE BEDS (1 to 6) — Standard 8ft x 4ft (80 x 40 px), Blue Outline ──
+      { id: 'bit_b1', name: 'Bed 1', x: 35, y: 150, w: 80, h: 40, color: 'rgba(0, 153, 255, 0.08)', border: '#00a8ff', strokeWidth: 2.5, num: 1, numColor: '#0077cc' },
+      { id: 'bit_b2', name: 'Bed 2', x: 35, y: 225, w: 80, h: 40, color: 'rgba(0, 153, 255, 0.08)', border: '#00a8ff', strokeWidth: 2.5, num: 2, numColor: '#0077cc' },
+      { id: 'bit_b3', name: 'Bed 3', x: 35, y: 300, w: 80, h: 40, color: 'rgba(0, 153, 255, 0.08)', border: '#00a8ff', strokeWidth: 2.5, num: 3, numColor: '#0077cc' },
+      { id: 'bit_b4', name: 'Bed 4', x: 35, y: 375, w: 80, h: 40, color: 'rgba(0, 153, 255, 0.08)', border: '#00a8ff', strokeWidth: 2.5, num: 4, numColor: '#0077cc' },
+      { id: 'bit_b5', name: 'Bed 5', x: 165, y: 355, w: 80, h: 40, color: 'rgba(0, 153, 255, 0.08)', border: '#00a8ff', strokeWidth: 2.5, num: 5, numColor: '#0077cc' },
+      { id: 'bit_b6', name: 'Bed 6', x: 165, y: 425, w: 80, h: 40, color: 'rgba(0, 153, 255, 0.08)', border: '#00a8ff', strokeWidth: 2.5, num: 6, numColor: '#0077cc' },
 
-      // ── BOYS BED SIDE BEDS (7, 9, 10, 11, 12 — Bed 8 removed per new blueprint) ──
-      { id: 'bit_b7', name: 'Bed 7', x: 755, y: 40, w: 85, h: 40, color: 'rgba(0, 153, 255, 0.08)', border: '#00a8ff', strokeWidth: 2.5, num: 7, numColor: '#0077cc' },
-      { id: 'bit_b9', name: 'Bed 9', x: 880, y: 40, w: 85, h: 40, color: 'rgba(0, 153, 255, 0.08)', border: '#00a8ff', strokeWidth: 2.5, num: 9, numColor: '#0077cc' },
-      { id: 'bit_b10', name: 'Bed 10', x: 880, y: 135, w: 85, h: 40, color: 'rgba(0, 153, 255, 0.08)', border: '#00a8ff', strokeWidth: 2.5, num: 10, numColor: '#0077cc' },
-      { id: 'bit_b11', name: 'Bed 11', x: 880, y: 235, w: 85, h: 40, color: 'rgba(0, 153, 255, 0.08)', border: '#00a8ff', strokeWidth: 2.5, num: 11, numColor: '#0077cc' },
-      { id: 'bit_b12', name: 'Bed 12', x: 880, y: 325, w: 85, h: 40, color: 'rgba(0, 153, 255, 0.08)', border: '#00a8ff', strokeWidth: 2.5, num: 12, numColor: '#0077cc' },
+      // ── BOYS BED SIDE BEDS (7, 9, 10, 11, 12 — Standard 8ft x 4ft) ──
+      { id: 'bit_b7', name: 'Bed 7', x: 755, y: 40, w: 80, h: 40, color: 'rgba(0, 153, 255, 0.08)', border: '#00a8ff', strokeWidth: 2.5, num: 7, numColor: '#0077cc' },
+      { id: 'bit_b9', name: 'Bed 9', x: 880, y: 40, w: 80, h: 40, color: 'rgba(0, 153, 255, 0.08)', border: '#00a8ff', strokeWidth: 2.5, num: 9, numColor: '#0077cc' },
+      { id: 'bit_b10', name: 'Bed 10', x: 880, y: 135, w: 80, h: 40, color: 'rgba(0, 153, 255, 0.08)', border: '#00a8ff', strokeWidth: 2.5, num: 10, numColor: '#0077cc' },
+      { id: 'bit_b11', name: 'Bed 11', x: 880, y: 235, w: 80, h: 40, color: 'rgba(0, 153, 255, 0.08)', border: '#00a8ff', strokeWidth: 2.5, num: 11, numColor: '#0077cc' },
+      { id: 'bit_b12', name: 'Bed 12', x: 880, y: 325, w: 80, h: 40, color: 'rgba(0, 153, 255, 0.08)', border: '#00a8ff', strokeWidth: 2.5, num: 12, numColor: '#0077cc' },
 
       // ── CENTRAL SOLID OBSTACLES: BLACK BLOCK & 3 VERTICAL PILLARS ──
       { id: 'bit_block', name: 'Black Block', x: 368, y: 285, w: 32, h: 32, color: '#000000', border: '#000000' },
