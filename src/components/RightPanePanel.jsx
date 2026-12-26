@@ -107,6 +107,7 @@ export default function RightPanePanel({
   const [showMedModal, setShowMedModal] = useState(false);
   const [showSchedModal, setShowSchedModal] = useState(false);
   const [showTech, setShowTech] = useState(false);
+  const [draftsByType, setDraftsByType] = useState({}); // { medicine: {from,to}, report: {from,to}, sample: {from,to} }
 
   const floor = FLOORS_DATA[floorId] || FLOORS_DATA.bitmap;
   const { rooms, beds } = getFloorLocations(floor);
@@ -141,6 +142,35 @@ export default function RightPanePanel({
     status === 'WAITING_TIMER' ||
     status === 'WAITING_HMI_START'
   );
+
+  const getDefaultDraft = (type) => {
+    if (type === 'medicine') {
+      return { from: { x: pharm.x, y: pharm.y, name: pharm.name, floorId }, to: beds[0] ? { ...beds[0], floorId } : (rooms[1] ? { ...rooms[1], floorId } : null) };
+    }
+    if (type === 'report') {
+      const r1 = rooms.find(r => r.name.toLowerCase().includes('doctor')) || rooms[0] || pharm;
+      const r2 = rooms.find(r => r.name.toLowerCase().includes('lab') || r.name.toLowerCase().includes('store') || r.name.toLowerCase().includes('inject')) || beds[0] || rooms[1] || r1;
+      return { from: { x: r1.x, y: r1.y, name: r1.name, floorId }, to: r2 ? { x: r2.x, y: r2.y, name: r2.name, floorId } : null };
+    }
+    // sample
+    const s1 = beds[0] || rooms[0] || pharm;
+    const s2 = rooms.find(r => r.name.toLowerCase().includes('lab') || r.name.toLowerCase().includes('inject') || r.name.toLowerCase().includes('store')) || rooms[0] || pharm;
+    return { from: { x: s1.x, y: s1.y, name: s1.name, floorId }, to: { x: s2.x, y: s2.y, name: s2.name, floorId } };
+  };
+
+  const handleSelectTaskType = (nextType) => {
+    // Save current type's FROM/TO before switching!
+    setDraftsByType(prev => ({
+      ...prev,
+      [taskType]: { from: fromPoint, to: toPoint },
+    }));
+    setTaskType(nextType);
+    const saved = draftsByType[nextType];
+    const validSaved = saved && (!saved.from || saved.from.floorId === floorId) && (!saved.to || saved.to.floorId === floorId);
+    const targetDraft = validSaved ? saved : getDefaultDraft(nextType);
+    if (targetDraft.from) setFromPoint(targetDraft.from);
+    if (targetDraft.to) setToPoint(targetDraft.to);
+  };
 
   const handleQuickSend = () => {
     if (!toPoint) return;
@@ -355,12 +385,7 @@ export default function RightPanePanel({
                       <button
                         key={t.id}
                         type="button"
-                        onClick={() => {
-                          setTaskType(t.id);
-                          if (t.id === 'medicine') {
-                            setFromPoint({ x: pharm.x, y: pharm.y, name: pharm.name, floorId });
-                          }
-                        }}
+                        onClick={() => handleSelectTaskType(t.id)}
                         style={{
                           padding: '9px 4px',
                           borderRadius: '8px',
@@ -407,90 +432,102 @@ export default function RightPanePanel({
                   </button>
                 </div>
 
-                {/* FROM */}
-                <div style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
-                  <select
-                    value={fromPoint ? `${fromPoint.name}|${fromPoint.x}|${fromPoint.y}` : ''}
-                    onChange={e => {
-                      if (!e.target.value) return;
-                      const [name, x, y] = e.target.value.split('|');
-                      setFromPoint({ name, x: Number(x), y: Number(y), floorId });
-                    }}
-                    style={{
-                      flex: 1,
-                      padding: '8px 10px',
-                      borderRadius: '8px',
-                      background: '#002845',
-                      border: `1.5px solid ${pickMode === 'from' ? '#00c885' : '#003a5c'}`,
-                      color: '#ffffff',
-                      fontSize: '12.5px',
-                      fontWeight: '700',
-                    }}
-                  >
-                    {renderLocationOptions(fromPoint)}
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => setPickMode(pickMode === 'from' ? null : 'from')}
-                    title="Pick FROM on map"
-                    style={{
-                      width: '34px',
-                      height: '36px',
-                      borderRadius: '8px',
-                      background: pickMode === 'from' ? '#00c885' : '#002845',
-                      color: pickMode === 'from' ? '#002b49' : '#00c885',
-                      border: '1px solid #00c885',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0,
-                    }}
-                  >
-                    <Crosshair size={15} />
-                  </button>
+                {/* FROM (explicit label!) */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                  <span style={{ fontSize: '9.5px', fontWeight: '800', color: '#00c885', letterSpacing: '0.07em', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                    <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#00c885' }} />
+                    FROM (PICKUP)
+                  </span>
+                  <div style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
+                    <select
+                      value={fromPoint ? `${fromPoint.name}|${fromPoint.x}|${fromPoint.y}` : ''}
+                      onChange={e => {
+                        if (!e.target.value) return;
+                        const [name, x, y] = e.target.value.split('|');
+                        setFromPoint({ name, x: Number(x), y: Number(y), floorId });
+                      }}
+                      style={{
+                        flex: 1,
+                        padding: '8px 10px',
+                        borderRadius: '8px',
+                        background: '#002845',
+                        border: `1.5px solid ${pickMode === 'from' ? '#00c885' : '#00426b'}`,
+                        color: '#ffffff',
+                        fontSize: '12.5px',
+                        fontWeight: '700',
+                      }}
+                    >
+                      {renderLocationOptions(fromPoint)}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setPickMode(pickMode === 'from' ? null : 'from')}
+                      title="Tap map to set FROM"
+                      style={{
+                        width: '34px',
+                        height: '36px',
+                        borderRadius: '8px',
+                        background: pickMode === 'from' ? '#00c885' : '#002845',
+                        color: pickMode === 'from' ? '#002b49' : '#00c885',
+                        border: '1px solid #00c885',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Crosshair size={15} />
+                    </button>
+                  </div>
                 </div>
 
-                {/* TO */}
-                <div style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
-                  <select
-                    value={toPoint ? `${toPoint.name}|${toPoint.x}|${toPoint.y}` : ''}
-                    onChange={e => {
-                      if (!e.target.value) return;
-                      const [name, x, y] = e.target.value.split('|');
-                      setToPoint({ name, x: Number(x), y: Number(y), floorId });
-                    }}
-                    style={{
-                      flex: 1,
-                      padding: '8px 10px',
-                      borderRadius: '8px',
-                      background: '#002845',
-                      border: `1.5px solid ${pickMode === 'to' ? '#38bdf8' : '#003a5c'}`,
-                      color: '#ffffff',
-                      fontSize: '12.5px',
-                      fontWeight: '700',
-                    }}
-                  >
-                    {renderLocationOptions(toPoint)}
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => setPickMode(pickMode === 'to' ? null : 'to')}
-                    title="Pick TO on map"
-                    style={{
-                      width: '34px',
-                      height: '36px',
-                      borderRadius: '8px',
-                      background: pickMode === 'to' ? '#38bdf8' : '#002845',
-                      color: pickMode === 'to' ? '#002b49' : '#38bdf8',
-                      border: '1px solid #38bdf8',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0,
-                    }}
-                  >
-                    <Crosshair size={15} />
-                  </button>
+                {/* TO (explicit label!) */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                  <span style={{ fontSize: '9.5px', fontWeight: '800', color: '#38bdf8', letterSpacing: '0.07em', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                    <span style={{ width: '7px', height: '7px', borderRadius: '2px', background: '#38bdf8' }} />
+                    TO (DROP-OFF)
+                  </span>
+                  <div style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
+                    <select
+                      value={toPoint ? `${toPoint.name}|${toPoint.x}|${toPoint.y}` : ''}
+                      onChange={e => {
+                        if (!e.target.value) return;
+                        const [name, x, y] = e.target.value.split('|');
+                        setToPoint({ name, x: Number(x), y: Number(y), floorId });
+                      }}
+                      style={{
+                        flex: 1,
+                        padding: '8px 10px',
+                        borderRadius: '8px',
+                        background: '#002845',
+                        border: `1.5px solid ${pickMode === 'to' ? '#38bdf8' : '#00426b'}`,
+                        color: '#ffffff',
+                        fontSize: '12.5px',
+                        fontWeight: '700',
+                      }}
+                    >
+                      {renderLocationOptions(toPoint)}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setPickMode(pickMode === 'to' ? null : 'to')}
+                      title="Tap map to set TO"
+                      style={{
+                        width: '34px',
+                        height: '36px',
+                        borderRadius: '8px',
+                        background: pickMode === 'to' ? '#38bdf8' : '#002845',
+                        color: pickMode === 'to' ? '#002b49' : '#38bdf8',
+                        border: '1px solid #38bdf8',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Crosshair size={15} />
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -588,7 +625,7 @@ export default function RightPanePanel({
                 </div>
               </div>
 
-              {/* Primary Button — Adds to Tasks WITHOUT starting immediately! */}
+              {/* Primary Button — Full FROM → TO name, never truncated! */}
               <button
                 type="button"
                 onClick={handleQuickSend}
@@ -599,7 +636,7 @@ export default function RightPanePanel({
                   borderRadius: '9px',
                   background: currentMeta.color,
                   color: '#002b49',
-                  fontSize: '13px',
+                  fontSize: '12.5px',
                   fontWeight: '900',
                   display: 'flex',
                   alignItems: 'center',
@@ -608,7 +645,7 @@ export default function RightPanePanel({
                 }}
               >
                 <Plus size={16} />
-                Add to Tasks ({fromPoint?.name?.split(' ')[0] || 'Pickup'} → {toPoint?.name || 'Target'})
+                Add {currentMeta.short}: {fromPoint?.name || 'Pickup'} → {toPoint?.name || 'Drop-off'}
               </button>
 
               <button
@@ -1013,10 +1050,24 @@ export default function RightPanePanel({
                             </span>
                           )}
                         </div>
-                        <div style={{ fontSize: '13px', fontWeight: '800', color: isDelivered ? '#cbd5e1' : '#fff' }}>
-                          {order.from?.name || 'Pickup'} → {order.to?.name}
+                        <div style={{
+                          marginTop: '4px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '2px',
+                          fontSize: '11.5px',
+                          color: isDelivered ? '#cbd5e1' : '#fff',
+                        }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <span style={{ fontSize: '9px', fontWeight: '800', color: '#00c885', width: '34px' }}>FROM</span>
+                            <strong style={{ fontWeight: '800' }}>{order.from?.name || 'Pickup'}</strong>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <span style={{ fontSize: '9px', fontWeight: '800', color: '#38bdf8', width: '34px' }}>TO</span>
+                            <strong style={{ fontWeight: '800' }}>{order.to?.name}</strong>
+                          </div>
                         </div>
-                        <div style={{ fontSize: '10px', color: '#94a3b8' }}>
+                        <div style={{ fontSize: '10px', color: '#94a3b8', marginTop: '3px' }}>
                           {isScheduled ? `Scheduled Task (${tMeta.short})` : 'Manual Request'} • {order.createdAt}
                         </div>
                       </div>

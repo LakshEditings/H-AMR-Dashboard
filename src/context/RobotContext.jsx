@@ -198,10 +198,45 @@ function getInitialState() {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved) {
       const parsed = JSON.parse(saved);
-      return sanitizeState(parsed);
+      const safe = sanitizeState(parsed);
+      const floor = FLOORS_DATA[safe.floorId] || FLOORS_DATA.bitmap;
+      const spawn = floor.spawnPoint || { x: 580, y: 355 };
+      const defaults = getDefaultRouteForFloor(safe.floorId);
+
+      // Always boot CLEAN in IDLE state — never auto-resume a stale mission on npm run dev!
+      const cleanQueuedOrders = (safe.medicineOrders || [])
+        .filter(o => o.status !== 'DELIVERED')
+        .map(o => ({ ...o, status: o.status === 'LOADED' ? 'SENT_TO_PHARMACY' : o.status, isPaused: false }));
+
+      return {
+        ...safe,
+        syncVersion: Date.now(),
+        position: { x: spawn.x, y: spawn.y },
+        heading: 0,
+        speed: 0,
+        status: 'IDLE',
+        isEStop: false,
+        isStuck: false,
+        isMissionActive: false,
+        runAllActive: false,
+        isAllPaused: false,
+        waypoints: [],
+        currentWpIndex: -1,
+        currentPath: [],
+        pathIndex: 0,
+        trail: [],
+        remainingWaitSec: 0,
+        hmiModalOpen: false,
+        activeHmiWaypoint: null,
+        activeOrderId: null,
+        dynamicObstacles: [],
+        fromPoint: safe.fromPoint || defaults.from,
+        toPoint: safe.toPoint || defaults.to,
+        medicineOrders: cleanQueuedOrders,
+      };
     }
   } catch (_) {}
-  return INITIAL_STATE;
+  return { ...INITIAL_STATE, syncVersion: Date.now() };
 }
 
 function getNowMinuteKey() {
@@ -217,6 +252,7 @@ function getNowMinuteKey() {
 export function RobotProvider({ children }) {
   const [state, _setState] = useState(getInitialState);
   const stateRef = useRef(state);
+  const bootVersionRef = useRef(state.syncVersion);
   const bcRef = useRef(null);
   const navIntervalRef = useRef(null);
   const timerIntervalRef = useRef(null);
@@ -259,6 +295,8 @@ export function RobotProvider({ children }) {
       if (!raw || !raw.position) return;
       const incomingVersion = typeof raw.syncVersion === 'number' ? raw.syncVersion : 0;
       const localVersion = stateRef.current.syncVersion || 0;
+      // Ignore stale snapshots older than our clean boot version!
+      if (incomingVersion <= bootVersionRef.current) return;
       if (incomingVersion <= localVersion) return;
 
       const safeNext = sanitizeState(raw, stateRef.current.logs);

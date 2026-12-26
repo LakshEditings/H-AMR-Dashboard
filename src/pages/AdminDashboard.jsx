@@ -378,62 +378,48 @@ function AdminDashboardContent() {
             {/* GREEN HOME STATION CIRCLE (Rendered on ALL Floors) */}
             {floor.spawnPoint && (
               <g transform={`translate(${floor.spawnPoint.x}, ${floor.spawnPoint.y})`}>
-                <circle r="14" fill="#00c885" stroke="#002b49" strokeWidth="2.5" />
-                <circle r="6" fill="#002b49" />
-                <text y="-18" textAnchor="middle" fill="#002b49" fontSize="11" fontWeight="800">
+                <circle r="13" fill="rgba(0, 200, 133, 0.22)" stroke="#00c885" strokeWidth="2" />
+                <circle r="5" fill="#002b49" />
+                <text y="23" textAnchor="middle" fill="#002b49" fontSize="9.5" fontWeight="900">
                   HOME
                 </text>
               </g>
             )}
 
-            {/* Path & Trail */}
-            {trail.length > 1 && <polyline points={trail.map(p => `${p.x},${p.y}`).join(' ')} fill="none" stroke="rgba(0,153,204,0.3)" strokeWidth="2" strokeDasharray="4 4" />}
-            {currentPath.length > 1 && (
+            {/* Path & Trail (only shown during active/paused mission) */}
+            {status !== 'IDLE' && trail.length > 1 && (
+              <polyline points={trail.map(p => `${p.x},${p.y}`).join(' ')} fill="none" stroke="rgba(0,153,204,0.3)" strokeWidth="2" strokeDasharray="4 4" />
+            )}
+            {status !== 'IDLE' && currentPath.length > 1 && (
               <polyline
                 points={currentPath.map(p => `${p.x},${p.y}`).join(' ')}
                 fill="none"
-                stroke={floorId === 'bitmap' ? '#6366f1' : '#0099cc'}
-                strokeWidth={floorId === 'bitmap' ? 4 : 3.5}
+                stroke="#6366f1"
+                strokeWidth={3.5}
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
             )}
 
-            {/* Waypoint Pins */}
-            {waypoints.filter(w => w.floorId === floorId).map((wp, i) => {
+            {/* Active Mission Pins ONLY (no orphan dots when IDLE!) */}
+            {status !== 'IDLE' && waypoints.filter(w => w.floorId === floorId).map((wp, i) => {
               const active = i === currentWpIndex;
-              const isBit = floorId === 'bitmap';
-              const color = wp.color || (isBit ? '#f97316' : (wp.mode === 'Start' ? '#8b5cf6' : '#00c885'));
+              const isPickup = wp.legType === 'PHARMACY_PICKUP';
+              const color = isPickup ? '#f59e0b' : '#00c885';
               return (
-                <g key={wp.id} transform={`translate(${wp.x},${wp.y})`}>
-                  {active && <circle r={isBit ? 14 : 16} fill="none" stroke={color} strokeWidth="2"><animate attributeName="r" values="8;18;8" dur="1.5s" repeatCount="indefinite" opacity="0.6" /></circle>}
-                  <circle r={isBit ? 7 : 9} fill={color} stroke="#ffffff" strokeWidth={isBit ? 1.5 : 2} />
-                  {!isBit && <text textAnchor="middle" dominantBaseline="middle" fill="#ffffff" fontSize="9" fontWeight="800">{i + 1}</text>}
-                  {!isBit && <text y="-14" textAnchor="middle" fill="#002b49" fontSize="10" fontWeight="700">{wp.name}</text>}
-                </g>
-              );
-            })}
-
-            {/* Dynamic Pickup Alert Badges on ANY room/point with pending task */}
-            {pendingFloorOrders.map((ord) => {
-              const px = ord.from?.x ?? (pharmacyRect ? pharmacyRect.x + pharmacyRect.w / 2 : 500);
-              const py = ord.from?.y ?? (pharmacyRect ? pharmacyRect.y + 22 : 250);
-              const badgeColor = ord.taskType === 'report' ? '#38bdf8' : ord.taskType === 'sample' ? '#c084fc' : '#f59e0b';
-              const badgeLabel = ord.taskType === 'report' ? 'REPORT' : ord.taskType === 'sample' ? 'SAMPLE' : 'PICKUP';
-              return (
-                <g key={`badge-${ord.id}`} transform={`translate(${px}, ${py - 46})`} style={{ pointerEvents: 'none' }}>
-                  <rect x="-34" y="-9" width="68" height="18" rx="9" fill={badgeColor} stroke="#002b49" strokeWidth="1.2">
-                    <animate attributeName="opacity" values="1;0.6;1" dur="1.4s" repeatCount="indefinite" />
-                  </rect>
-                  <text textAnchor="middle" dominantBaseline="middle" fill="#002b49" fontSize="8.5" fontWeight="900">
-                    {badgeLabel}
+                <g key={wp.id} transform={`translate(${wp.x},${wp.y})`} style={{ pointerEvents: 'none' }}>
+                  {active && <circle r="14" fill="none" stroke={color} strokeWidth="2"><animate attributeName="r" values="8;17;8" dur="1.5s" repeatCount="indefinite" opacity="0.6" /></circle>}
+                  <circle r="7" fill={color} stroke="#002b49" strokeWidth="2" />
+                  <rect x={isPickup ? -23 : -18} y="-26" width={isPickup ? 46 : 36} height="13" rx="4" fill="#002b49" stroke={color} strokeWidth="1" />
+                  <text y="-19.5" textAnchor="middle" dominantBaseline="middle" fill={color} fontSize="8" fontWeight="900">
+                    {isPickup ? 'PICKUP' : 'DROP'}
                   </text>
                 </g>
               );
             })}
 
-            {/* FROM → TO Preview Line (when idle) */}
-            {fromPoint && toPoint && fromPoint.floorId === floorId && toPoint.floorId === floorId && currentPath.length < 2 && (
+            {/* FROM → TO Preview Line (when IDLE) */}
+            {status === 'IDLE' && fromPoint && toPoint && fromPoint.floorId === floorId && toPoint.floorId === floorId && (
               <line
                 x1={fromPoint.x}
                 y1={fromPoint.y}
@@ -446,27 +432,27 @@ function AdminDashboardContent() {
               />
             )}
 
-            {/* FROM Pin */}
-            {fromPoint && fromPoint.floorId === floorId && (
+            {/* FROM Pin (preview when IDLE) */}
+            {status === 'IDLE' && fromPoint && fromPoint.floorId === floorId && (
               <g transform={`translate(${fromPoint.x}, ${fromPoint.y})`} style={{ pointerEvents: 'none' }}>
-                <circle r="16" fill="none" stroke="#00c885" strokeWidth="1.8" strokeDasharray="3 3" opacity="0.85" />
+                <circle r="15" fill="none" stroke="#00c885" strokeWidth="1.8" strokeDasharray="3 3" opacity="0.85" />
                 <circle r="6" fill="#00c885" stroke="#002b49" strokeWidth="2" />
-                <rect x="-20" y="-31" width="40" height="14" rx="4" fill="#00c885" />
-                <text y="-24" textAnchor="middle" dominantBaseline="middle" fill="#002b49" fontSize="8.5" fontWeight="900">
+                <rect x="-20" y="-29" width="40" height="13" rx="4" fill="#00c885" />
+                <text y="-22.5" textAnchor="middle" dominantBaseline="middle" fill="#002b49" fontSize="8" fontWeight="900">
                   FROM
                 </text>
               </g>
             )}
 
-            {/* TO Pin */}
-            {toPoint && toPoint.floorId === floorId && (
+            {/* TO Pin (preview when IDLE) */}
+            {status === 'IDLE' && toPoint && toPoint.floorId === floorId && (
               <g transform={`translate(${toPoint.x}, ${toPoint.y})`} style={{ pointerEvents: 'none' }}>
-                <circle r="16" fill="none" stroke="#38bdf8" strokeWidth="2" opacity="0.85">
-                  <animate attributeName="r" values="11;20;11" dur="1.8s" repeatCount="indefinite" opacity="0.7" />
+                <circle r="15" fill="none" stroke="#38bdf8" strokeWidth="2" opacity="0.85">
+                  <animate attributeName="r" values="10;18;10" dur="1.8s" repeatCount="indefinite" opacity="0.7" />
                 </circle>
                 <rect x="-6" y="-6" width="12" height="12" rx="3" fill="#38bdf8" stroke="#002b49" strokeWidth="2" />
-                <rect x="-15" y="-31" width="30" height="14" rx="4" fill="#002b49" stroke="#38bdf8" strokeWidth="1" />
-                <text y="-24" textAnchor="middle" dominantBaseline="middle" fill="#38bdf8" fontSize="8.5" fontWeight="900">
+                <rect x="-14" y="-29" width="28" height="13" rx="4" fill="#002b49" stroke="#38bdf8" strokeWidth="1" />
+                <text y="-22.5" textAnchor="middle" dominantBaseline="middle" fill="#38bdf8" fontSize="8" fontWeight="900">
                   TO
                 </text>
               </g>
